@@ -6,16 +6,13 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import store
 from ..hub.catalog import validate_models
-from ..hub.envs import RDKIT_ENV, env_path, is_complete
-from ..hub.fetch import FetchPlan
 from ..models.annotator import RDKIT_ANNOTATORS
 from ..models.generator import GeneratorPool, HubGenerator
 from ..models.hub_annotator import HubAnnotator
 from ..models.similarity import HubSimilarity
 from ..models.spec import AnnotatorSpec
-from ..project import PROJECT_FILE, Project, find_project
+from ..project import OLD_KEYS, PROJECT_FILE, Project, find_project, old_keys_error
 from ..utils.jsonfile import is_list_of, is_text, read_object
 from ..utils.logging import logger
 from .schema import (
@@ -25,7 +22,7 @@ from .schema import (
     SOURCES,
     AnnotatorRow,
     check_header,
-    no_version,
+    check_major,
     parse_annotator,
 )
 
@@ -36,13 +33,19 @@ from .schema import (
 INPUT_NAMES = ("similarity", "generators", "annotators")
 #: The seeds: `smiles.csv`, found the same way, with a single column `smiles`.
 SEED_NAME = "smiles"
-PATH_KEYS = (
-    "path_to_models",
-    "path_to_model_repositories",
-    "path_to_envs",
-    "path_to_runs",
-)
+PATH_KEYS = ("path_to_models", "path_to_runs")
 CONFIG_KEYS = (*PATH_KEYS, *INPUT_NAMES)
+
+
+@dataclass(frozen=True)
+class FetchPlan:
+    """The Hub models the inputs name, at their major versions: what `fetch` gets."""
+
+    model_ids: tuple[str, ...]
+    versions: dict = field(default_factory=dict)
+    #: The RDKit annotators the inputs list (`mw`, `qed`, `tanimoto`); nothing
+    #: to fetch for them.
+    rdkit_annotators: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -52,11 +55,9 @@ class Inputs:
     generators: GeneratorPool | None
     similarity: list[HubSimilarity]
     annotators: list[AnnotatorSpec]
-    models_dir: str | None
-    envs_dir: str | None
     runs_dir: str | None
     seeds: tuple[str, ...] = ()
-    #: Each Hub model's release tag, as the inputs list it.
+    #: Each Hub model's major version (`v1`), as the inputs list it.
     versions: dict = field(default_factory=dict)
 
     def describe(self) -> dict:
@@ -82,8 +83,6 @@ class Inputs:
                 }
                 for spec in self.annotators
             ],
-            "path_to_model_repositories": self.models_dir,
-            "path_to_envs": self.envs_dir,
         }
 
     def new_run_dir(self) -> Path | None:
@@ -103,12 +102,10 @@ class Inputs:
 def load_inputs(
     config: str | None = None,
     path_to_models: str | None = None,
-    path_to_model_repositories: str | None = None,
     *,
     similarity: str | None = None,
     generators: str | None = None,
     annotators: str | None = None,
-    path_to_envs: str | None = None,
 ) -> Inputs:
     """
     Load the inputs and check them against the catalog of Ersilia Hub models.
@@ -119,67 +116,52 @@ def load_inputs(
     that name, or `<path_to_models>/<name>.csv` (both is an error); `<name>.csv`
     in the working directory, which is looked at only when no folder is named.
 
+    Every Hub model is listed with its major version (`v1`). Its image is not
+    looked for here: where it is depends on where the run goes (see
+    `chemsampler.hub.sif.find_images`).
+
     Parameters
     ----------
     config : str, optional
-        JSON file with the keys `path_to_models`, `path_to_model_repositories`,
-        `similarity`, `generators` and `annotators`. Relative paths in it are
-        resolved against the file's folder.
+        JSON file with the keys `path_to_models`, `path_to_runs`, `similarity`,
+        `generators` and `annotators`. Relative paths in it are resolved against
+        the file's folder.
     path_to_models : str, optional
         Folder with `similarity.csv`, `generators.csv` and `annotators.csv`.
         Overrides the config file's key.
-    path_to_model_repositories : str, optional
-        Folder with one sub-folder per model. Defaults to the machine's store;
-        overrides the config file's key. Named on its own, it is taken to hold
-        models that bring their own interpreter, as `ersilia fetch` leaves them.
     similarity, generators, annotators : str, optional
         CSV files with that input, each with its own header (see the README).
-    path_to_envs : str, optional
-        Folder with one conda environment per model, for models cloned and built
-        by `chemsampler fetch`. Defaults to the machine's store; overrides the
-        config file's key. Every model then needs a complete environment there.
 
     Notes
     -----
     Inside a project (a folder with `chemsampler.json`, here or in a parent) and
-    with no `config`, the project's marker file is the config. Models are looked
-    for in the machine's store unless the flags, the config or the marker name a
-    folder.
+    with no `config`, the project's marker file is the config.
 
     Returns
     -------
     Inputs
         The generator pool and the similarity model (each `None` if not given),
-        the annotators, the folder of model repositories, and the seeds from
-        `smiles.csv` (none without one).
+        the annotators, the runs folder, the seeds from `smiles.csv` (none
+        without one) and each Hub model's version.
 
     Raises
     ------
     ValueError
         If annotators, or both similarity and generators, are missing; an input
-        is given twice or malformed; `smiles.csv` holds no molecule, one RDKit
-        cannot parse, or one molecule twice; a model is not in the catalog with the
-        label its role needs; or a model folder is missing.
+        is given twice or malformed; a Hub model has no major version;
+        `smiles.csv` holds no molecule, one RDKit cannot parse, or one molecule
+        twice; or a model is not in the catalog with the label its role needs.
     """
     files = {
         "similarity": similarity,
         "generators": generators,
         "annotators": annotators,
     }
-    loaded = _load(
-        INPUT_NAMES,
-        config,
-        path_to_models,
-        path_to_model_repositories,
-        files,
-        path_to_envs,
-    )
+    loaded = _load(INPUT_NAMES, config, path_to_models, files)
     return Inputs(
         generators=loaded["generators"],
         similarity=loaded["similarity"],
         annotators=loaded["annotators"],
-        models_dir=loaded["models_dir"],
-        envs_dir=loaded["envs_dir"],
         runs_dir=loaded["runs_dir"],
         seeds=loaded["seeds"],
         versions=loaded["versions"],
@@ -189,31 +171,21 @@ def load_inputs(
 def load_annotators(
     config: str | None = None,
     path_to_models: str | None = None,
-    path_to_model_repositories: str | None = None,
     *,
     annotators: str | None = None,
-    path_to_envs: str | None = None,
 ) -> list[AnnotatorSpec]:
     """
     Load only the annotators, for commands that score without generating.
 
     Takes the same arguments as `load_inputs` and applies the same rules, but
-    reads and checks nothing else. The repositories folder is only needed when an
-    annotator is an Ersilia model.
+    reads and checks nothing else.
 
     Returns
     -------
     list[AnnotatorSpec]
         One spec per annotator, in file order.
     """
-    loaded = _load(
-        ("annotators",),
-        config,
-        path_to_models,
-        path_to_model_repositories,
-        {"annotators": annotators},
-        path_to_envs,
-    )
+    loaded = _load(("annotators",), config, path_to_models, {"annotators": annotators})
     return loaded["annotators"]
 
 
@@ -237,23 +209,15 @@ def load_seeds(config: str | None = None, path_to_models: str | None = None):
         If `smiles.csv` holds no molecule, one RDKit cannot parse, or the same
         molecule twice.
     """
-    return _read_seed(_locations(config, path_to_models, None))
+    return _read_seed(_locations(config, path_to_models))
 
 
-def load_annotator(
-    source: str,
-    model: str,
-    path_to_model_repositories: str | None = None,
-    *,
-    path_to_envs: str | None = None,
-    config: str | None = None,
-):
+def load_annotator(source: str, model: str, version: str | None = None):
     """
     Build and check one annotator, to score a molecule against a single model.
 
-    An Ersilia model gets the same checks as in `load_annotators` (repositories
-    folder, catalog label, model folder and environment); an rdkit one needs
-    the `rdkit` environment (`chemsampler fetch rdkit`).
+    An Ersilia model needs its major version and the catalog label of an
+    annotator; an rdkit one needs nothing: chemsampler computes it itself.
 
     Parameters
     ----------
@@ -261,36 +225,25 @@ def load_annotator(
         Where the annotator comes from.
     model : str
         An Ersilia Hub model id, or an in-house name ("mw", "qed", "tanimoto").
-    path_to_model_repositories, path_to_envs : str, optional
-        Folders with the model repositories and their environments. They
-        default to the config's, or else the machine's store.
-    config : str, optional
-        A config file (such as a project's `chemsampler.json`) naming those
-        folders. Without one, the project the working directory is in, if any.
+    version : str, optional
+        The Hub model's major version (e.g. "v1"); none for rdkit.
 
     Returns
     -------
     MolecularWeightAnnotator, QEDAnnotator, TanimotoAnnotator or HubAnnotator
         An object with a `score(smiles_list)` method.
     """
-    models_dir = None
-    loc = _locations(config, None, path_to_model_repositories, path_to_envs)
-    envs_dir = _as_text(loc.envs)
     if source == "ersilia":
-        models_dir = _check_repositories(loc.repos)
+        check_major("--model", model, version)
         validate_models(annotators=[model])
-        _check_model_folders(models_dir, envs_dir, [model])
-    elif source == "rdkit" and model in RDKIT_ANNOTATORS:
-        _check_rdkit_env(envs_dir, [model])
-    return build_annotator(source, model, None, models_dir, envs_dir)
+    return build_annotator(source, model, version=version)
 
 
 def build_annotator(
     source: str,
     model: str,
     column: str | None = None,
-    models_dir: str | None = None,
-    envs_dir: str | None = None,
+    version: str | None = None,
 ):
     """
     Build an annotator from its source and model name.
@@ -305,10 +258,8 @@ def build_annotator(
     column : str, optional
         Output column to score on, for Ersilia models with several numeric
         outputs. Not used by rdkit annotators.
-    models_dir : str, optional
-        Folder with the model repositories, passed to `HubAnnotator`.
-    envs_dir : str, optional
-        Folder with the conda environments: the models' and `rdkit`.
+    version : str, optional
+        The Hub model's major version (e.g. "v1"), required for "ersilia".
 
     Returns
     -------
@@ -327,14 +278,9 @@ def build_annotator(
             raise ValueError(
                 f"unknown rdkit model {model!r}; choose from {sorted(RDKIT_ANNOTATORS)}"
             )
-        return RDKIT_ANNOTATORS[model](envs_dir=envs_dir)
+        return RDKIT_ANNOTATORS[model]()
     if source == "ersilia":
-        return HubAnnotator(
-            model,
-            column=column,
-            models_dir=models_dir,
-            envs_dir=envs_dir,
-        )
+        return HubAnnotator(model, check_major(model, model, version), column=column)
     raise ValueError(f"source must be one of {list(SOURCES)}, got {source!r}")
 
 
@@ -344,6 +290,8 @@ def build_annotator(
 def _read_config(path: Path) -> dict:
     """Read and type-check a config file."""
     data = read_object(path, expected=f" with keys {list(CONFIG_KEYS)}")
+    if set(OLD_KEYS) & set(data):
+        raise old_keys_error(path, data)
     unknown = sorted(set(data) - set(CONFIG_KEYS))
     if unknown:
         raise ValueError(
@@ -374,8 +322,7 @@ def _unique_models(pairs: list[tuple[str, str | None]], where: str) -> list[tupl
     for number, (model, version) in enumerate(pairs, start=1):
         if not model:
             raise ValueError(f"{where} row {number}: empty model id")
-        if version is None:
-            raise no_version(f"{where} row {number}", model)
+        check_major(f"{where} row {number}", model, version)
     ids = [m for m, _ in pairs]
     repeated = sorted({i for i in ids if ids.count(i) > 1})
     if repeated:
@@ -391,7 +338,7 @@ def _read_models_csv(path: Path, name: str) -> list[tuple]:
         if [c.strip() for c in header or []] == [name]:
             raise ValueError(
                 f"{path.name}: the header is now {','.join(MODEL_COLUMNS)}, one row "
-                "per model with its release tag (see docs/inputs.md)"
+                "per model with its major version (see docs/inputs.md)"
             )
         check_header(path, header, MODEL_COLUMNS)
         order = [c.strip() for c in header]
@@ -536,12 +483,7 @@ def _annotator_rows(items: list[dict]) -> list[AnnotatorRow]:
 
 
 #: The `Project` attribute that holds each folder, for configs that are project markers.
-_PROJECT_FOLDER = {
-    "path_to_models": "input",
-    "path_to_model_repositories": "models",
-    "path_to_envs": "envs",
-    "path_to_runs": "runs",
-}
+_PROJECT_FOLDER = {"path_to_models": "input", "path_to_runs": "runs"}
 
 
 @dataclass(frozen=True)
@@ -550,18 +492,11 @@ class _Locations:
 
     data: dict
     models: Path | None
-    repos: Path | None
-    envs: Path | None
     runs: Path | None
     root: Path | None  # the project root, when the config is a project marker
-    from_store: (
-        bool  # the model repositories are the store's, not a folder the user named
-    )
 
 
-def _locations(
-    config, path_to_models, path_to_model_repositories, path_to_envs=None
-) -> _Locations:
+def _locations(config, path_to_models) -> _Locations:
     """
     Read the config and settle the folders.
 
@@ -569,12 +504,6 @@ def _locations(
     in (if any) is the config. A project's marker, found or given, gets the
     project's defaults for the folders it does not name. Relative paths in a
     config resolve against the config file.
-
-    The model repositories and the environments come from the first of: a flag,
-    the config, or the machine's store. The store is a pair: its environments are
-    used only together with its model repositories, so a repositories folder the
-    user names alone is taken to hold ready-to-run models (as `ersilia fetch`
-    leaves them), without environments.
     """
     root = project = None
     if config is None:
@@ -601,18 +530,11 @@ def _locations(
             return getattr(project, _PROJECT_FOLDER[key])
         return None
 
-    repos = folder(path_to_model_repositories, "path_to_model_repositories")
-    envs = folder(path_to_envs, "path_to_envs")
-    from_store = repos is None
-    if from_store:
-        shared = store.resolve()
-        repos = shared.models
-        envs = envs if envs is not None else shared.envs
     inputs = folder(path_to_models, "path_to_models")
     runs = folder(None, "path_to_runs")
     if root is not None:
         _check_own_folders(root, (inputs, runs))
-    return _Locations(data, inputs, repos, envs, runs, root, from_store)
+    return _Locations(data, inputs, runs, root)
 
 
 def _check_own_folders(root: Path, folders) -> None:
@@ -707,125 +629,54 @@ def _read_seed(loc: _Locations) -> tuple[str, ...]:
     return seeds or ()
 
 
-def _load(
-    names,
-    config,
-    path_to_models,
-    path_to_model_repositories,
-    files,
-    path_to_envs=None,
-) -> dict:
-    """
-    Read, validate and build the named inputs.
-
-    The order is cheap checks first: file contents, then the repositories
-    folder, then the catalog, then each model's own folder and environment.
-    """
-    loc = _locations(config, path_to_models, path_to_model_repositories, path_to_envs)
+def _load(names, config, path_to_models, files) -> dict:
+    """Read, validate and build the named inputs: file contents, then the catalog."""
+    loc = _locations(config, path_to_models)
     generators, similarity, rows, versions = _read_inputs(names, loc, files)
     seeds = _read_seed(loc) if "generators" in names else ()
-
-    ersilia_annotators = [row.model for row in rows if row.source == "ersilia"]
-    hub_ids = [*(generators or []), *(similarity or []), *ersilia_annotators]
-
-    models_dir = _check_repositories(loc.repos) if hub_ids else _as_text(loc.repos)
-    envs_dir = _as_text(loc.envs)
 
     validate_models(
         generators=generators or [],
         similarity=similarity or [],
-        annotators=ersilia_annotators,
+        annotators=[row.model for row in rows if row.source == "ersilia"],
     )
-    if hub_ids:
-        _check_model_folders(models_dir, envs_dir, hub_ids)
-        _check_versions(models_dir, versions)
-    _check_rdkit_env(envs_dir, [row.model for row in rows if row.source == "rdkit"])
-
     loaded = {
-        "models_dir": models_dir,
-        "envs_dir": envs_dir,
         "runs_dir": _as_text(loc.runs),
         "seeds": seeds,
         "versions": versions,
-        "annotators": [_to_spec(row, models_dir, envs_dir) for row in rows],
+        "annotators": [_to_spec(row) for row in rows],
         "generators": None,
         "similarity": [],
     }
     if generators is not None:
         loaded["generators"] = GeneratorPool(
-            [
-                HubGenerator(i, models_dir=models_dir, envs_dir=envs_dir)
-                for i in generators
-            ]
+            [HubGenerator(i, versions[i]) for i in generators]
         )
     if similarity is not None:
-        loaded["similarity"] = [
-            HubSimilarity(i, models_dir=models_dir, envs_dir=envs_dir)
-            for i in similarity
-        ]
+        loaded["similarity"] = [HubSimilarity(i, versions[i]) for i in similarity]
     return loaded
-
-
-def locate_models(
-    config: str | None = None,
-    path_to_model_repositories: str | None = None,
-    path_to_envs: str | None = None,
-) -> tuple[Path, Path | None]:
-    """
-    Where the models and their environments are, as `run` and `fetch` see them.
-
-    The flags, then the config (or the project's marker file), then the machine's
-    store. The environments folder is None for a repositories folder the user
-    named alone, which holds models that bring their own interpreter.
-
-    Returns
-    -------
-    tuple[Path, Path or None]
-        The folder with the clones and the one with the environments.
-    """
-    loc = _locations(config, None, path_to_model_repositories, path_to_envs)
-    return loc.repos, loc.envs
-
-
-def store_folders(config: str | None = None) -> tuple[Path, Path, Path]:
-    """
-    Where `fetch` puts the clones, the environments and the logs: the folders
-    `chemsampler remove` deletes from. Reads no input list.
-    """
-    folders = _fetch_folders(_locations(config, None, None, None))
-    return folders["models_dir"], folders["envs_dir"], folders["logs_dir"]
 
 
 def plan_fetch(
     config: str | None = None,
     path_to_models: str | None = None,
-    path_to_model_repositories: str | None = None,
-    path_to_envs: str | None = None,
     *,
     similarity: str | None = None,
     generators: str | None = None,
     annotators: str | None = None,
 ) -> FetchPlan:
     """
-    List the Hub models the inputs need and the folders to put them in.
+    List the Hub models the inputs need, each at its major version.
 
-    Reads and checks the inputs like `load_inputs` does, but looks at no model
-    folder, since creating them is what `chemsampler fetch` is for. Models that
-    appear in several inputs are listed once.
-
-    The clones go to the model repositories folder and the environments to the
-    envs folder: the flags, the config, or else the machine's store. The
-    `rdkit` environment is not in the plan: `chemsampler fetch rdkit` asks for
-    it. Logs go in
-    the store's `logs` folder, or in a `logs` folder beside the clones when the
-    user named the folder for them.
+    Reads and checks the inputs like `load_inputs` does. Models that appear in
+    several inputs are listed once. The RDKit annotators need nothing fetched.
 
     Raises
     ------
     ValueError
         If the inputs are invalid.
     """
-    loc = _locations(config, path_to_models, path_to_model_repositories, path_to_envs)
+    loc = _locations(config, path_to_models)
     files = {
         "similarity": similarity,
         "generators": generators,
@@ -843,29 +694,9 @@ def plan_fetch(
     wanted = [*(generators_ids or []), *(similarity_ids or []), *ersilia_annotators]
     return FetchPlan(
         model_ids=tuple(dict.fromkeys(wanted)),
-        **_fetch_folders(loc),
         rdkit_annotators=tuple(row.model for row in rows if row.source == "rdkit"),
         versions=versions,
     )
-
-
-def plan_rdkit(config: str | None = None) -> FetchPlan:
-    """
-    A plan that builds only the `rdkit` environment (`chemsampler fetch rdkit`),
-    in the folders `plan_fetch` would use; the inputs are not read.
-    """
-    loc = _locations(config, None, None, None)
-    return FetchPlan(model_ids=(), **_fetch_folders(loc), rdkit=True)
-
-
-def _fetch_folders(loc: _Locations) -> dict:
-    """Where `fetch` puts clones, environments and logs (see `plan_fetch`)."""
-    shared = store.resolve()
-    return {
-        "models_dir": loc.repos,
-        "envs_dir": loc.envs if loc.envs is not None else shared.envs,
-        "logs_dir": shared.logs if loc.from_store else loc.repos.parent / "logs",
-    }
 
 
 def _check_annotator_rows(rows: list[AnnotatorRow]) -> None:
@@ -889,67 +720,6 @@ def _as_text(path: Path | None) -> str | None:
     return None if path is None else str(path)
 
 
-def _check_repositories(repos: Path) -> str:
-    """The folder with the model repositories, which must exist."""
-    # a project names its folders, the store's included: the hint holds for both
-    if not repos.is_dir():
-        raise ValueError(
-            f"no models fetched yet: {repos} does not exist; run `chemsampler fetch`"
-        )
-    return str(repos)
-
-
-def _check_model_folders(
-    models_dir: str, envs_dir: str | None, model_ids: list[str]
-) -> None:
-    """Every model needs its folder and, when environments are used, a built one."""
-    missing = [i for i in model_ids if not (Path(models_dir) / i).is_dir()]
-    if missing:
-        hint = (
-            "run `chemsampler fetch` to clone them"
-            if envs_dir
-            else "each model needs its own folder there"
-        )
-        raise ValueError(f"no folder for {missing} in {models_dir}; {hint}")
-    if envs_dir:
-        unbuilt = [i for i in model_ids if not is_complete(env_path(envs_dir, i))]
-        if unbuilt:
-            raise ValueError(
-                f"no complete environment for {unbuilt} in {envs_dir}; run "
-                "`chemsampler fetch` to build them"
-            )
-
-
-def _check_versions(models_dir: str, versions: dict) -> None:
-    """Every model's clone is at the release its row names (`chemsampler fetch`)."""
-    from ..hub.fetch import release_problem
-
-    problems = [
-        problem
-        for model_id, tag in versions.items()
-        if (problem := release_problem(Path(models_dir) / model_id, tag)) is not None
-    ]
-    if problems:
-        raise ValueError("; ".join(problems) + ": run `chemsampler fetch`")
-
-
-def _check_rdkit_env(envs_dir: str | None, names: list[str]) -> None:
-    """RDKit annotators (`names`) need the `rdkit` environment, built by fetch."""
-    if not names:
-        return
-    which = ", ".join(names)
-    if envs_dir is None:
-        raise ValueError(
-            f"{which} run in the rdkit environment, which needs an environments "
-            "folder (`chemsampler init --envs`)"
-        )
-    if not is_complete(env_path(envs_dir, RDKIT_ENV)):
-        raise ValueError(
-            f"{which} run in the rdkit environment, which is not built in "
-            f"{envs_dir}: run `chemsampler fetch rdkit`"
-        )
-
-
 def _recorded_cutoff(cutoff):
     """A cutoff as JSON can hold it: a range as a list, no cutoff (NaN) as null."""
     if isinstance(cutoff, tuple):
@@ -957,12 +727,10 @@ def _recorded_cutoff(cutoff):
     return None if math.isnan(cutoff) else cutoff
 
 
-def _to_spec(row: AnnotatorRow, models_dir: str | None, envs_dir: str | None):
+def _to_spec(row: AnnotatorRow):
     return AnnotatorSpec(
         annotator_id=row.model,
-        annotator=build_annotator(
-            row.source, row.model, row.column, models_dir, envs_dir
-        ),
+        annotator=build_annotator(row.source, row.model, row.column, row.version),
         cutoff=row.cutoff,
         direction=row.direction,
         priority=row.priority,

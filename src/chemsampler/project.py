@@ -1,8 +1,8 @@
-"""A project: one analysis's inputs and results, and where its models are.
+"""A project: one analysis's inputs and results.
 
-The models themselves are not here. They are expensive to fetch and build, so by
-default they live in the machine's store (see `chemsampler.store`), shared by
-every project; the marker file records the folders. Switching project is `cd`.
+The models are not here: they run from SIF images, kept per machine (see
+`chemsampler.hub.sif`), so a project holds no machine path but its own folders.
+Switching project is `cd`.
 """
 
 import json
@@ -20,19 +20,18 @@ PROJECT_FILE = "chemsampler.json"
 #: leaves a key out gets the folder of this name inside the project.
 FOLDER_KEYS = {"path_to_models": "input", "path_to_runs": "runs"}
 
-#: The folders of the models and their environments. `chemsampler init` always
-#: writes them (the store's, unless told otherwise); without them, the store's.
-STORE_KEYS = ("path_to_model_repositories", "path_to_envs")
+#: Keys of chemsampler 0.1, when models ran from clones and conda environments.
+OLD_KEYS = ("path_to_model_repositories", "path_to_envs")
 
 #: A first set of inputs: one similarity model, one generator, a Hub annotator
-#: with RDKit guard-rails (each model following its main branch), and ibuprofen
+#: with RDKit guard-rails (each Hub model at its major version), and ibuprofen
 #: as the seed (PubChem CID 3672, InChIKey HEFNNWSXXWATRW-UHFFFAOYSA-N).
 TEMPLATES = {
-    "similarity.csv": "model,version\neos1bgt,live\n",
-    "generators.csv": "model,version\neos9p57,live\n",
+    "similarity.csv": "model,version\neos1bgt,v1\n",
+    "generators.csv": "model,version\neos9p57,v1\n",
     "annotators.csv": (
         "source,model,version,cutoff,direction,priority\n"
-        "ersilia,eos9ei3,live,1,lower,primary\n"
+        "ersilia,eos9ei3,v1,1,lower,primary\n"
         "rdkit,mw,,200-600,range,guard-rail\n"
         "rdkit,qed,,0.5,higher,guard-rail\n"
         "rdkit,tanimoto,,0.4,higher,guard-rail\n"
@@ -48,15 +47,21 @@ class Project:
     root: Path
     input: Path
     runs: Path
-    #: Only when the marker file names them; otherwise the store's are used.
-    models: Path | None
-    envs: Path | None
 
     @classmethod
     def load(cls, root) -> "Project":
-        """Read `root`'s marker file; folders it does not name get their defaults."""
+        """
+        Read `root`'s marker file; folders it does not name get their defaults.
+
+        Raises
+        ------
+        ValueError
+            If it names the model folders of chemsampler 0.1.
+        """
         root = Path(root)
         data = read_object(root / PROJECT_FILE)
+        if set(OLD_KEYS) & set(data):
+            raise old_keys_error(root / PROJECT_FILE, data)
 
         def folder(key, default=None):
             named = data.get(key, default)
@@ -69,9 +74,17 @@ class Project:
             root=root,
             input=folder("path_to_models", FOLDER_KEYS["path_to_models"]),
             runs=folder("path_to_runs", FOLDER_KEYS["path_to_runs"]),
-            models=folder("path_to_model_repositories"),
-            envs=folder("path_to_envs"),
         )
+
+
+def old_keys_error(path, data) -> ValueError:
+    """The error for a config naming the model folders of chemsampler 0.1."""
+    keys = ", ".join(k for k in OLD_KEYS if k in data)
+    return ValueError(
+        f"{path} names {keys}, which chemsampler no longer uses: models now run "
+        "from SIF images (`chemsampler fetch ID@v1`). Delete those keys, and give "
+        "each Hub model in input/*.csv its major version (v1)"
+    )
 
 
 def find_project(start=None) -> Path | None:
@@ -106,7 +119,7 @@ def locate_project(path=None) -> Path:
     )
 
 
-def create_project(root, models=None, envs=None) -> list[str]:
+def create_project(root) -> list[str]:
     """
     Create a project in `root`, adding whatever is missing and changing nothing else.
 
@@ -119,9 +132,6 @@ def create_project(root, models=None, envs=None) -> list[str]:
     ----------
     root : str or Path
         The project folder.
-    models, envs : str or Path, optional
-        The folders of the model clones and their environments, recorded in a new
-        marker file. Not given, the marker leaves them out and the store's are used.
 
     Returns
     -------
@@ -139,9 +149,6 @@ def create_project(root, models=None, envs=None) -> list[str]:
     # abspath, not resolve: the paths should read as the user named them
     here = Path(os.path.abspath(root))
     marker = {key: str(here / name) for key, name in FOLDER_KEYS.items()}
-    for key, folder in zip(STORE_KEYS, (models, envs)):
-        if folder is not None:
-            marker[key] = str(folder)
     root.mkdir(parents=True, exist_ok=True)
     write_if_absent(root / PROJECT_FILE, json.dumps(marker, indent=2) + "\n")
     project = Project.load(root)

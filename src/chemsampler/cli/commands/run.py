@@ -5,7 +5,7 @@ import sys
 import click
 
 from ..create_cli import chemsampler_cli
-from ..options import project_option
+from ..options import LOCAL_WARNING, mode_options, project_option, resolve_mode
 
 
 def _chemsampler_version() -> str:
@@ -40,6 +40,7 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     import pandas as pd
 
     from ... import execution, runs
+    from ...hub.sif import find_images
     from ...optimize import hill_climb, write_results
 
     options = record["run"]
@@ -48,19 +49,23 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     start_time = time.time()
     try:
         cluster, job_alive = contextlib.nullcontext(), None
-        if hpc is not None:
+        if hpc is None:
+            images = find_images(
+                inputs.versions, execution.LocalExecutor().images(), FETCH_HERE
+            )
+        else:
             from ...hpc import prepare
 
             cluster = prepare(hpc, inputs, run_dir)  # checks first, submits nothing
+            images = cluster.images
             job_alive = cluster.job_alive
             click.echo(
                 f"Running every model on the cluster of profile {hpc!r}; jobs are "
                 "checked every 10 s (every 60 s once a step passes 5 min)."
             )
+        _note_images(record, images)
         if input_dir is not None:
             runs.start(run_dir, input_dir, record)
-        if job_alive is not None:
-            runs.check_driver(record, job_alive)
         runs.take_lock(run_dir, job_alive)
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
@@ -117,48 +122,35 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
 
     runs.set_status(run_dir, record, "finished")
     runs.release_lock(run_dir)
+    if hpc is not None:
+        cluster.clean_up()  # the jobs' copies on the cluster; this machine keeps all
     _report(seeds, summaries, folders, elapsed, options["verbose"], run_dir)
 
 
-def detach_run(inputs, record: dict, run_dir, project_root, input_dir=None) -> None:
+#: The command that fetches a local run's images.
+FETCH_HERE = "chemsampler fetch --local"
+
+
+def _note_images(record: dict, images: dict) -> None:
     """
-    Send the run in `run_dir` to the cluster as a job of its own, and say so.
-
-    `input_dir` is given for a new run, whose folder is made once the cluster has
-    been checked. A run that something still runs, or that a job of its own
-    waits to run, is refused.
+    Record which image each Hub model runs from (`inputs.json`), saying so when
+    one changed since the run started (`fetch -f` replaced it): rounds from now
+    use the new one.
     """
-    from ... import runs
-    from ...hpc import say_detached, submit_driver
-
-    def ready(executor):
-        if input_dir is not None:
-            record["run"]["status"] = "queued"
-            runs.start(run_dir, input_dir, record)
-            return
-        runs.check_driver(record, executor.job_alive)
-        runs.check_lock(run_dir, executor.job_alive)
-        runs.release_lock(run_dir)  # left by a run that is gone
-
-    hpc = record["run"]["hpc"]
-    if hpc is None:
-        click.secho(
-            "--detach sends the run to a cluster as a job: it needs --hpc NAME",
-            fg="red",
-        )
-        sys.exit(1)
-    try:
-        job_id = submit_driver(hpc, inputs, run_dir, project_root, before_submit=ready)
-    except (ValueError, RuntimeError, FileNotFoundError) as e:
-        click.secho(str(e), fg="red")
-        if input_dir is not None and os.path.isdir(run_dir):
-            import shutil
-
-            shutil.rmtree(run_dir)  # a new run that never left: nothing to resume
-        sys.exit(1)
-    record["run"]["driver_job"] = job_id
-    runs.set_status(run_dir, record, "queued")
-    say_detached(run_dir, job_id)
+    before = record.get("images", {})
+    now = {
+        model_id: {k: found[k] for k in ("image", "tag", "sha256")}
+        for model_id, found in images.items()
+    }
+    for model_id, image in now.items():
+        old = before.get(model_id)
+        if old is not None and old["sha256"] != image["sha256"]:
+            click.secho(
+                f"{model_id}: its image changed since this run started "
+                f"({old['tag']} -> {image['tag']}); the rounds from now use the new one",
+                fg="yellow",
+            )
+    record["images"] = now
 
 
 def _report(seeds, summaries, folders, elapsed: float, verbose: bool, run_dir) -> None:
@@ -167,18 +159,21 @@ def _report(seeds, summaries, folders, elapsed: float, verbose: bool, run_dir) -
         if summary.empty:
             click.secho(f"No candidates were generated{where}.", fg="yellow")
             continue
-        best = summary.iloc[-1]
+        # the last round that improved: "better" depends on the primary's
+        # direction, which `is_new_best` already applied (the last row is only
+        # the last round's winner)
+        best = summary[summary["is_new_best"].astype(bool)].iloc[-1]
         click.secho(
             f"Best candidate{where}: {best['smiles']} (round {best['round']}, "
             f"score={best['score']})",
             fg="green",
         )
         if not verbose:
-            top = summary.nlargest(min(5, len(summary)), "score")
-            click.secho("Top scores:", fg="cyan")
-            for _, row in top.iterrows():
+            click.secho("Each round's winner:", fg="cyan")
+            for _, row in summary.iterrows():
+                mark = "  (new best)" if bool(row["is_new_best"]) else ""
                 click.secho(
-                    f"  Round {int(row['round'])}: {row['score']:.2f}", fg="cyan"
+                    f"  Round {int(row['round'])}: {row['score']:.4g}{mark}", fg="cyan"
                 )
     if not verbose:
         click.secho(f"Total runtime: {elapsed / 60:.1f} min", fg="cyan")
@@ -208,18 +203,7 @@ def _report(seeds, summaries, folders, elapsed: float, verbose: bool, run_dir) -
     type=float,
     help="How much a round must improve on the best to count.",
 )
-@click.option(
-    "--hpc",
-    metavar="NAME",
-    default=None,
-    help="Run the models as Slurm jobs with this cluster profile (see docs/hpc.md).",
-)
-@click.option(
-    "--detach",
-    is_flag=True,
-    default=False,
-    help="With --hpc: make the run itself a cluster job and return.",
-)
+@mode_options
 @click.option(
     "--verbose",
     is_flag=True,
@@ -232,7 +216,7 @@ def run_cmd(
     n_rounds: int,
     tolerance: float,
     hpc: str | None,
-    detach: bool,
+    local: bool,
     verbose: bool,
 ) -> None:
     """Generate and score candidates around each seed, round by round."""
@@ -246,9 +230,12 @@ def run_cmd(
     try:
         root = locate_project(path)
         inputs = load_inputs(str(root / PROJECT_FILE))
+        hpc = resolve_mode(hpc, local)
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
         sys.exit(1)
+    if hpc is None:
+        click.secho(LOCAL_WARNING, fg="yellow")
     seeds = inputs.seeds
     if seed_smiles is not None:
         from rdkit import Chem
@@ -285,7 +272,4 @@ def run_cmd(
         },
     }
     run_dir, input_dir = inputs.new_run_dir(), Project.load(root).input
-    if detach:
-        detach_run(inputs, record, run_dir, root, input_dir)
-    else:
-        execute(inputs, record, run_dir, input_dir)
+    execute(inputs, record, run_dir, input_dir)

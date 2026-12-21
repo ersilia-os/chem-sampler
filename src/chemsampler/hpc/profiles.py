@@ -5,19 +5,25 @@ They live in `hpc.json` in chemsampler's folder (`$CHEMSAMPLER_HOME`, or
 itself, since it names hosts and nodes:
 
     {
+      "default": "mycluster",
       "mycluster": {
         "ssh": "login.example.org",
-        "partition": "cpu",
+        "account": "mylab", "partition": "cpu", "qos": "normal",
         "nodes": ["node01", "node02"],
         "cpus": 4, "mem": "8G", "time": "01:00:00",
-        "models": {"eos8nyg": {"mem": "16G"}}
+        "models": {"eos8nyg": {"mem": "16G"}},
+        "sif": "/home/me/sif",
+        "work": "/home/me/chemsampler-work"
       }
     }
 
-Every key is optional. Leave `ssh` out when chemsampler runs where `sbatch` does;
-inside a cluster job it is never used. `env` (an environment with chemsampler
-that the nodes see) and `driver` (that job's own resources) are for running the
-run itself as a job, `--detach`.
+`default` names the profile used when a command gets neither `--hpc NAME` nor
+`--local`; a file with a single profile needs none. chemsampler runs here and
+reaches the cluster only through `ssh` (leave it out where Slurm runs here):
+each job's files are copied to a folder of `work` and its results copied back,
+so a project and its results stay on this machine. `sif` and `work` are paths
+on the cluster. Each step of a round sends its jobs to the one of `nodes` with
+the most idle CPUs.
 """
 
 from dataclasses import dataclass, field
@@ -28,24 +34,33 @@ from ..utils.jsonfile import is_list_of, is_object, is_text, read_object
 
 HPC_FILE = "hpc.json"
 
+#: The top-level key of `hpc.json` that names the profile used by default.
+DEFAULT_KEY = "default"
+
+#: A shipped example to copy and edit.
+EXAMPLE = "docs/hpc.example.json"
+
 #: What each job asks Slurm for; a profile's `models` can change them per model.
 RESOURCES = ("cpus", "mem", "time")
 
 KEYS = (
     "ssh",
+    "account",
     "partition",
     "qos",
     "nodes",
     *RESOURCES,
     "models",
-    "env",
-    "driver",
+    "sif",
+    "work",
 )
 
-#: What the run's own job (`--detach`) may ask for; unset, the profile's
-#: partition, QoS, nodes and time, one CPU and 2G.
-DRIVER_KEYS = ("partition", "qos", "nodes", *RESOURCES)
-DRIVER_DEFAULTS = {"cpus": 1, "mem": "2G"}
+#: Keys chemsampler no longer reads, and why.
+OLD_KEYS = {
+    "mount": "chemsampler no longer reads the cluster's disk: files go over ssh",
+    "env": "the run no longer runs as a job of its own (--detach is gone)",
+    "driver": "the run no longer runs as a job of its own (--detach is gone)",
+}
 
 
 @dataclass(frozen=True)
@@ -54,8 +69,10 @@ class Profile:
 
     name: str
     ssh: str | None = None
+    account: str | None = None
     partition: str | None = None
-    #: Passed as `--nodelist` with `--nodes=1`: a job may run on any of them.
+    #: The nodes a job may go to: each step of a round asks for the one with the
+    #: most idle CPUs (one node, never a list).
     nodes: tuple[str, ...] = ()
     cpus: int = 1
     mem: str | None = None
@@ -63,31 +80,67 @@ class Profile:
     #: Per-model resources: model id (or `mw`, `qed`) -> {resource: value}.
     models: dict = field(default_factory=dict)
     qos: str | None = None
-    #: An environment with chemsampler, visible from the nodes, for `--detach`.
-    env: str | None = None
-    #: The run's own job: any of `DRIVER_KEYS`.
-    driver: dict = field(default_factory=dict)
+    #: The folder with the models' SIF images, on the cluster.
+    sif: str | None = None
+    #: The folder on the cluster where jobs' files go while a run lasts.
+    work: str | None = None
 
     def resources(self, model_id: str) -> dict:
         """`cpus`, `mem` and `time` for one model: its own, else the profile's."""
         own = self.models.get(model_id, {})
         return {key: own.get(key, getattr(self, key)) for key in RESOURCES}
 
-    def driver_resources(self) -> dict:
-        """Everything the run's own job asks for: `driver`, else the defaults."""
-        # a cluster may require a time limit; the models' is the one known to pass
-        inherited = {
-            "partition": self.partition,
-            "qos": self.qos,
-            "nodes": self.nodes,
-            "time": self.time,
-        }
-        return {**inherited, **DRIVER_DEFAULTS, **self.driver}
-
 
 def profiles_path() -> Path:
-    """The file with the profiles, in chemsampler's folder beside the store."""
+    """The file with the profiles, in chemsampler's folder."""
     return store.home() / HPC_FILE
+
+
+def _read_profiles() -> tuple[Path, dict, str | None]:
+    """The file, its profiles by name, and the name its `default` key gives."""
+    path = profiles_path()
+    if not path.is_file():
+        raise ValueError(
+            f"no cluster profile: write {path} (copy {EXAMPLE} from chemsampler "
+            "and see docs/hpc.md), or pass --local to run on this machine (slow)"
+        )
+    data = read_object(path, expected=" of profiles by name")
+    default = data.pop(DEFAULT_KEY, None)
+    if default is not None and not _filled(default):
+        raise ValueError(f"{path}: '{DEFAULT_KEY}' must name a profile")
+    return path, data, default
+
+
+def default_name() -> str:
+    """
+    The profile a command uses without `--hpc NAME` or `--local`: the one
+    `hpc.json` names as `default`, or its only profile.
+
+    Raises
+    ------
+    ValueError
+        If there is no `hpc.json`, or it has several profiles and no default.
+    """
+    path, data, default = _read_profiles()
+    if default is not None:
+        if default not in data:
+            raise ValueError(
+                f"{path}: '{DEFAULT_KEY}' names {default!r}, not a profile"
+            )
+        return default
+    if len(data) == 1:
+        return next(iter(data))
+    known = ", ".join(sorted(data)) or "none"
+    raise ValueError(
+        f"{path} has profiles {known} and no '{DEFAULT_KEY}': add "
+        f'"{DEFAULT_KEY}": "<name>", or pass --hpc NAME (or --local)'
+    )
+
+
+def profile_names() -> tuple[list[str], str | None]:
+    """The profiles `hpc.json` defines and its default, for showing them."""
+    _, data, default = _read_profiles()
+    return sorted(data), default
 
 
 def load_profile(name: str) -> Profile:
@@ -99,12 +152,7 @@ def load_profile(name: str) -> Profile:
     ValueError
         If the file is missing or malformed, or has no profile of that name.
     """
-    path = profiles_path()
-    if not path.is_file():
-        raise ValueError(
-            f"no cluster profiles yet: write {path} (see docs/hpc.md in chemsampler)"
-        )
-    data = read_object(path, expected=" of profiles by name")
+    path, data, _ = _read_profiles()
     if name not in data:
         known = ", ".join(sorted(data)) or "none"
         raise ValueError(f"{path} has no profile {name!r}; it has: {known}")
@@ -114,12 +162,20 @@ def load_profile(name: str) -> Profile:
 def _parse(name: str, data, where: str) -> Profile:
     if not is_object(data):
         raise ValueError(f"{where} must be a JSON object")
+    old = [f"'{key}' ({OLD_KEYS[key]})" for key in sorted(set(data) & set(OLD_KEYS))]
+    if old:
+        raise ValueError(f"{where}: remove {', '.join(old)}; see docs/hpc.md")
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
         raise ValueError(f"{where}: unknown key(s) {unknown}; allowed: {list(KEYS)}")
-    for key in ("ssh", "partition", "qos", "env"):
+    for key in ("ssh", "account", "partition", "qos", "sif", "work"):
         if key in data and not _filled(data[key]):
             raise ValueError(f"{where}: '{key}' must be text")
+    for key in ("sif", "work"):
+        if key in data and not data[key].startswith("/"):
+            raise ValueError(
+                f"{where}: '{key}' must be an absolute path on the cluster"
+            )
     _check_nodes(data, where)
     _check_resources(data, where)
     models = data.get("models", {})
@@ -135,24 +191,10 @@ def _parse(name: str, data, where: str) -> Profile:
                 f"{inner}: unknown key(s) {extra}; allowed: {list(RESOURCES)}"
             )
         _check_resources(own, inner)
-    driver = data.get("driver", {})
-    if not is_object(driver):
-        raise ValueError(f"{where}: 'driver' must be a JSON object")
-    extra = sorted(set(driver) - set(DRIVER_KEYS))
-    if extra:
-        raise ValueError(
-            f"{where}: driver: unknown key(s) {extra}; allowed: {list(DRIVER_KEYS)}"
-        )
-    for key in ("partition", "qos"):
-        if key in driver and not _filled(driver[key]):
-            raise ValueError(f"{where}: driver: '{key}' must be text")
-    _check_nodes(driver, f"{where}: driver")
-    _check_resources(driver, f"{where}: driver")
-    if "nodes" in driver:
-        driver = {**driver, "nodes": tuple(driver["nodes"])}
     return Profile(
         name=name,
         ssh=data.get("ssh"),
+        account=data.get("account"),
         partition=data.get("partition"),
         nodes=tuple(data.get("nodes", ())),
         cpus=data.get("cpus", 1),
@@ -160,9 +202,13 @@ def _parse(name: str, data, where: str) -> Profile:
         time=data.get("time"),
         models=models,
         qos=data.get("qos"),
-        env=None if "env" not in data else str(Path(data["env"]).expanduser()),
-        driver=driver,
+        sif=_folder(data.get("sif")),
+        work=_folder(data.get("work")),
     )
+
+
+def _folder(value: str | None) -> str | None:
+    return None if value is None else value.rstrip("/") or "/"
 
 
 def _check_nodes(data: dict, where: str) -> None:

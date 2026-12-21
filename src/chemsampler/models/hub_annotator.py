@@ -25,14 +25,11 @@ class HubAnnotator:
     ----------
     model_id : str
         Ersilia identifier of the annotation model (e.g. "eos4zfy").
+    version : str
+        Its major version (e.g. "v1"): the SIF image it runs from.
     column : str, optional
         Output column to score on. Defaults to the model's single numeric output
         column; required when the model returns more than one.
-    models_dir : str
-        Folder holding the model repositories, passed through to `HubModel`.
-    envs_dir : str, optional
-        Folder holding the models' conda environments, passed through to
-        `HubModel`.
 
     Raises
     ------
@@ -43,9 +40,8 @@ class HubAnnotator:
     def __init__(
         self,
         model_id: str,
+        version: str,
         column: str | None = None,
-        models_dir: str | None = None,
-        envs_dir: str | None = None,
     ):
         if model_id in SIMILARITY_MODEL_IDS:
             raise ValueError(
@@ -54,7 +50,7 @@ class HubAnnotator:
             )
         self.model_id = model_id
         self.column = column
-        self._hub_model = HubModel(model_id, models_dir=models_dir, envs_dir=envs_dir)
+        self._hub_model = HubModel(model_id, version)
 
     def score(self, smiles_list: list[str]) -> dict[str, float]:
         """

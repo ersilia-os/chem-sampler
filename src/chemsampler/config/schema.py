@@ -125,12 +125,35 @@ def _clean(value):
 
 
 def no_version(where: str, model: str) -> ValueError:
-    """The error for a Hub model listed without its release tag."""
+    """The error for a Hub model listed without its version."""
     return ValueError(
-        f"{where}: {model} has no version: give a release tag "
-        f"(https://github.com/ersilia-os/{model}/releases) or live (its latest "
-        "commit)"
+        f"{where}: {model} has no version: give its major version, e.g. v1 (the "
+        "SIF image it runs from)"
     )
+
+
+#: A major version, the only kind a model's SIF image exists for.
+_MAJOR = re.compile(r"v[1-9][0-9]*")
+
+
+def check_major(where: str, model: str, version: str | None) -> str:
+    """
+    The version of a Hub model, if it is a major version (`v1`).
+
+    Raises
+    ------
+    ValueError
+        If it is missing, or a full release tag, `live` or anything else.
+    """
+    if version is None:
+        raise no_version(where, model)
+    if not _MAJOR.fullmatch(version):
+        raise ValueError(
+            f"{where}: {model} version {version!r}: give its major version, e.g. "
+            "v1; models run from SIF images, one per major version, and the exact "
+            "release is recorded when the image is fetched"
+        )
+    return version
 
 
 def parse_annotator(row: Mapping, where: str) -> AnnotatorRow:
@@ -181,8 +204,8 @@ def parse_annotator(row: Mapping, where: str) -> AnnotatorRow:
     source, model = values["source"], str(values["model"])
     direction, priority = values["direction"], values["priority"]
     version = None if values["version"] is None else str(values["version"])
-    if source == "ersilia" and version is None:
-        raise no_version(where, model)
+    if source == "ersilia":
+        check_major(where, model, version)
     where = f"{where} ({model})"
 
     if source not in SOURCES:

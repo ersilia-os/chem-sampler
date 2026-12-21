@@ -1,11 +1,9 @@
 import json
-import shutil
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
-from chemsampler import store
 from chemsampler.cli import cli
 from chemsampler.config import load_inputs, load_seeds
 from chemsampler.project import (
@@ -15,8 +13,6 @@ from chemsampler.project import (
     create_project,
     find_project,
 )
-
-from .conftest import make_rdkit_env
 
 
 def test_init_creates_only_what_a_project_owns(tmp_path):
@@ -35,28 +31,25 @@ def test_init_creates_only_what_a_project_owns(tmp_path):
     assert PROJECT_FILE in created and "input/" in created and "runs/" in created
 
 
-def test_a_project_has_no_models_or_envs_of_its_own(tmp_path):
-    # those are the store's: expensive to build, so shared between projects
+def test_a_project_holds_no_model_folder(tmp_path):
+    # models run from images, kept per machine: a project names only its own folders
     create_project(tmp_path)
 
-    project = Project.load(tmp_path)
+    marker = json.loads((tmp_path / PROJECT_FILE).read_text())
 
-    assert project.models is None and project.envs is None
-    assert not (tmp_path / "models").exists() and not (tmp_path / "envs").exists()
+    assert sorted(marker) == ["path_to_models", "path_to_runs"]
 
 
 def test_init_is_safe_to_repeat_and_keeps_edited_inputs(tmp_path):
     create_project(tmp_path)
-    (tmp_path / "input" / "generators.csv").write_text(
-        "model,version\neos8vud,v1.0.0\n"
-    )
+    (tmp_path / "input" / "generators.csv").write_text("model,version\neos8vud,v1\n")
 
     again = create_project(tmp_path)
 
     assert again == []
     assert (
         tmp_path / "input" / "generators.csv"
-    ).read_text() == "model,version\neos8vud,v1.0.0\n"
+    ).read_text() == "model,version\neos8vud,v1\n"
 
 
 def test_init_fills_in_only_what_is_missing(tmp_path):
@@ -78,16 +71,13 @@ def test_a_custom_layout_in_the_marker_file_is_respected(tmp_path):
     assert project.runs == tmp_path / "runs"  # the default for a key it omits
 
 
-def test_a_marker_that_names_its_own_models_keeps_them_apart_from_the_store(tmp_path):
-    # how a project made before the store existed keeps working
+def test_a_marker_of_chemsampler_0_1_is_explained(tmp_path):
     (tmp_path / PROJECT_FILE).write_text(
         json.dumps({"path_to_model_repositories": "models", "path_to_envs": "envs"})
     )
 
-    project = Project.load(tmp_path)
-
-    assert project.models == tmp_path / "models"
-    assert project.envs == tmp_path / "envs"
+    with pytest.raises(ValueError, match=r"no longer uses.*Delete those keys"):
+        Project.load(tmp_path)
 
 
 def test_the_project_is_found_from_any_subfolder(tmp_path):
@@ -113,12 +103,8 @@ def test_a_broken_marker_file_is_explained(tmp_path):
         Project.load(tmp_path)
 
 
-def test_the_templates_are_valid_inputs_for_the_shipped_catalog(
-    tmp_path, store_root, fake_fetch
-):
+def test_the_templates_are_valid_inputs_for_the_shipped_catalog(tmp_path):
     create_project(tmp_path)
-    fake_fetch("eos1bgt", "eos9p57", "eos9ei3")
-    make_rdkit_env(store_root / "envs")
 
     inputs = load_inputs(path_to_models=str(tmp_path / "input"))
 
@@ -273,168 +259,19 @@ def test_the_next_step_names_the_folder_to_cd_into(here, tmp_path):
     assert "Next: cd 'my run'," in spaced.output
 
 
-def test_init_records_every_location_and_says_where_the_models_go(here, store_root):
+def test_init_records_the_project_s_folders(here, store_root):
     result = init("-p", "run")
 
     assert result.exit_code == 0, result.output
     assert json.loads((here / "run" / PROJECT_FILE).read_text()) == {
         "path_to_models": str(here / "run" / "input"),
         "path_to_runs": str(here / "run" / "runs"),
-        "path_to_model_repositories": str(store_root / "models"),
-        "path_to_envs": str(store_root / "envs"),
     }
-    assert f"Models go to:       {store_root / 'models'}" in result.output
-    assert f"Environments go to: {store_root / 'envs'}" in result.output
-    assert not store_root.exists()  # recorded, not created: fetch does that
+    assert not store_root.exists()  # fetch makes it
 
 
-def test_init_records_the_folders_it_is_given_as_absolute_paths(here, store_root):
-    result = init("-p", "run", "--models", "shared/models", "--envs", "~/envs")
-
-    assert result.exit_code == 0, result.output
-    marker = json.loads((here / "run" / PROJECT_FILE).read_text())
-    # relative to where init ran, not to the project: the paths must not move
-    assert marker["path_to_model_repositories"] == str(here / "shared" / "models")
-    assert marker["path_to_envs"] == str(Path("~/envs").expanduser())
-    assert not (here / "shared").exists()
-
-
-def test_models_given_alone_keep_the_store_environments(here, store_root):
+def test_init_no_longer_takes_model_folders(here):
     result = init("-p", "run", "--models", "mine")
 
-    marker = json.loads((here / "run" / PROJECT_FILE).read_text())
-    assert result.exit_code == 0, result.output
-    assert marker["path_to_model_repositories"] == str(here / "mine")
-    assert marker["path_to_envs"] == str(store_root / "envs")
-
-
-def test_an_old_store_config_stops_init_before_anything_is_made(here, store_root):
-    store_root.mkdir()
-    (store_root / "config.json").write_text("{}")
-
-    result = init("-p", "run")
-
-    assert result.exit_code == 1
-    assert "could not create the project" in result.stderr
-    assert "CHEMSAMPLER_HOME" in result.stderr
-    assert list(here.iterdir()) == []
-
-
-def test_with_both_folders_given_an_old_store_config_does_not_matter(here, store_root):
-    store_root.mkdir()
-    (store_root / "config.json").write_text("{}")
-
-    result = init("-p", "run", "--models", "m", "--envs", "e")
-
-    assert result.exit_code == 0, result.output
-    assert (here / "run" / PROJECT_FILE).is_file()
-
-
-def test_init_notes_a_project_inside_another(here):
-    create_project(here / "outer")
-
-    inside = init("-p", "outer/runs/inner")
-    alone = init("-p", "alone")
-
-    assert inside.exit_code == 0, inside.output
-    assert f"inside the project {(here / 'outer').resolve()}" in inside.output
-    assert "inside the project" not in alone.output
-
-
-def test_setup_is_gone(tmp_path):
-    result = CliRunner().invoke(cli, ["setup", str(tmp_path / "run")])
-
-    assert result.exit_code == 2 and "No such command" in result.output
-
-
-# --- a copied or moved project ------------------------------------------------------
-
-QED_ONLY = (
-    "source,model,version,cutoff,direction,priority\nrdkit,qed,,0,higher,primary\n"
-)
-
-
-def annotate_in(project):
-    make_rdkit_env(store.home() / "envs")  # qed runs in it
-    return CliRunner().invoke(cli, ["annotate", "-p", str(project), "--smiles", "CCO"])
-
-
-def test_a_copied_project_is_refused_until_its_paths_are_fixed(here):
-    init("-p", "original")
-    (here / "original" / "input" / "annotators.csv").write_text(QED_ONLY)
-    shutil.copytree(here / "original", here / "copy")
-
-    refused = annotate_in(here / "copy")
-    marker = here / "copy" / PROJECT_FILE
-    fixed = json.loads(marker.read_text())
-    fixed["path_to_models"] = str(here / "copy" / "input")
-    fixed["path_to_runs"] = str(here / "copy" / "runs")
-    marker.write_text(json.dumps(fixed))
-    accepted = annotate_in(here / "copy")
-
-    # the copy still names the original's folders: it would read its inputs and
-    # write its results into the original
-    assert refused.exit_code == 1
-    assert "points at the folders of another project" in refused.output
-    assert str((here / "original").resolve()) in refused.output
-    assert accepted.exit_code == 0, accepted.output
-
-
-def test_a_moved_project_says_its_folder_is_gone(here):
-    init("-p", "before")
-    (here / "before" / "input" / "annotators.csv").write_text(QED_ONLY)
-    (here / "before").rename(here / "after")
-
-    result = annotate_in(here / "after")
-
-    assert result.exit_code == 1
-    assert f"the input folder {here / 'before' / 'input'} does not exist" in (
-        result.output
-    )
-
-
-def test_inputs_kept_outside_any_project_are_allowed(here):
-    init("-p", "run")
-    shared = here / "shared-inputs"
-    shared.mkdir()
-    (shared / "annotators.csv").write_text(QED_ONLY)
-    marker = here / "run" / PROJECT_FILE
-    marker.write_text(
-        json.dumps({**json.loads(marker.read_text()), "path_to_models": str(shared)})
-    )
-
-    result = annotate_in(here / "run")
-
-    assert result.exit_code == 0, result.output
-
-
-@pytest.mark.parametrize("stale", ["path_to_models", "path_to_runs"])
-def test_one_path_left_pointing_at_the_original_is_enough_to_refuse(here, stale):
-    init("-p", "original")
-    (here / "original" / "input" / "annotators.csv").write_text(QED_ONLY)
-    shutil.copytree(here / "original", here / "copy")
-    marker = here / "copy" / PROJECT_FILE
-    paths = json.loads(marker.read_text())
-    for key, name in (("path_to_models", "input"), ("path_to_runs", "runs")):
-        if key != stale:
-            paths[key] = str(here / "copy" / name)
-    marker.write_text(json.dumps(paths))
-
-    result = annotate_in(here / "copy")
-
-    assert result.exit_code == 1
-    assert "points at the folders of another project" in result.output
-
-
-def test_a_project_still_naming_its_rounds_folder_is_refused(here):
-    init("-p", "old")
-    (here / "old" / "input" / "annotators.csv").write_text(QED_ONLY)
-    marker = here / "old" / PROJECT_FILE
-    paths = json.loads(marker.read_text())
-    paths["path_to_rounds"] = paths.pop("path_to_runs")
-    marker.write_text(json.dumps(paths))
-
-    result = annotate_in(here / "old")
-
-    assert result.exit_code == 1
-    assert "unknown key(s) ['path_to_rounds']" in result.output
+    assert result.exit_code == 2 and "No such option" in result.output
+    assert not (here / "run").exists()

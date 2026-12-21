@@ -8,7 +8,7 @@ def _row(**overrides):
     row = {
         "source": "ersilia",
         "model": "eos4zfy",
-        "version": "v1.0.0",
+        "version": "v1",
         "cutoff": "0.5",
         "direction": "higher",
         "priority": "primary",

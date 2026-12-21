@@ -24,86 +24,72 @@ To also run the test suite, install with the `dev` extra: `pip install -e ".[dev
 
 ## Getting started
 
-An analysis is a **project**: a folder with its inputs, its results and a note of
-where its models are. The models are expensive to fetch, so by default they live in
-a **store** that every project on the machine shares.
+An analysis is a **project**: a folder with its inputs and its results. The
+models are not in it: they run from SIF images, one per model and major version,
+kept per machine and shared by every project.
 
 ```bash
 chemsampler init -p my-run && cd my-run   # a project: input/ and runs/, with template inputs
 $EDITOR input/*.csv                       # the models, the annotators' cutoffs and the seeds
-chemsampler fetch                         # every model the inputs name, and the rdkit env
+chemsampler fetch                         # the images of every model the inputs name
 chemsampler run                           # one round after another, while it improves
 ```
 
 `init` only creates a new folder; without `-p` it makes a dummy `chemsampler-test`.
 
 ```
-my-run/                       ~/.chemsampler/        the store ($CHEMSAMPLER_HOME)
-  chemsampler.json              models/              one git clone per model
-  input/                        envs/                one conda environment per model
-  runs/                         logs/                what fetch ran, per model
-                                hpc.json             cluster profiles, if any
+my-run/                       ~/.chemsampler/        chemsampler's folder ($CHEMSAMPLER_HOME)
+  chemsampler.json              hpc.json             cluster profiles: where each keeps its images
+  input/                        sif/                 the images of --local runs, each with a record
+  runs/
 ```
 
-Every location is set once, by `init`, and written to the project's
-`chemsampler.json`; the other commands need only the project. They work anywhere
+`init` writes the project's two folders to its `chemsampler.json`; the other
+commands need only the project. They work anywhere
 inside it, or on any project with `-p PATH`. Each run writes a dated folder under
 `runs/` with an `inputs.json` of the models and the options it ran with, and one
 folder per seed (`seed1/`, `seed2/`, ...: the seeds are climbed one after
-another) with its `summary.csv` and one `round<n>.csv` per round. The paths are absolute: a copied project is refused until its
-`chemsampler.json` names its own `input/` and `runs/`.
+another) with its `summary.csv` and one `round<n>.csv` per round. `inputs.json`
+also records the image each model ran from: its exact release and sha256. The
+paths are absolute: a copied project is refused until its `chemsampler.json`
+names its own `input/` and `runs/`.
 
 Rounds are saved as they finish, with a copy of the inputs. A run stopped in any
 way (Ctrl-C, a failed model, a closed terminal, a cancelled job) continues with
 `chemsampler resume`: the latest run, or `resume RUN` for another. Its finished
 rounds are read back, not run again, and the round it was in is run again whole.
 
-**Where models live.** A second project reuses what the first one fetched, so
-`fetch` there is instant. `chemsampler catalog` shows what the store holds and the
-state of each environment; `chemsampler remove` deletes models from it (the store is
-shared, so check no other project uses them). To put a project's models elsewhere (on a cluster, a
-shared filesystem), give the folders to `init`:
+**Where images live.** A run on a cluster reads them from its profile's `sif`
+folder, which every project and every user of that folder shares; a `--local` run
+from `$CHEMSAMPLER_HOME/sif`. A second project reuses what the first one fetched,
+so `fetch` there is instant. Every model runs with `singularity exec --cleanenv`
+(Apptainer provides `singularity` too), so nothing of the environment it is
+called from reaches it. To move chemsampler's folder, set `CHEMSAMPLER_HOME`
+(e.g. `export CHEMSAMPLER_HOME=/shared/.chemsampler` in `~/.bashrc`). A project
+made by chemsampler 0.1 (its `chemsampler.json` names `path_to_model_repositories`
+and `path_to_envs`) is refused with what to change.
 
-```bash
-chemsampler init -p my-run --models /shared/chemsampler/models --envs /local/envs
-```
-
-To move the store itself, and so the default of every new project, set
-`CHEMSAMPLER_HOME` (e.g. `export CHEMSAMPLER_HOME=/shared/.chemsampler` in
-`~/.bashrc`); everything chemsampler keeps is in that one folder. To change a
-project later, edit its `chemsampler.json`. Two cautions: **never move or rename these folders** after
-`fetch`, because conda environments record their own path; and prefer a local disk
-for environments, since model start-up was several times slower on a shared
-filesystem in our tests (a cluster run needs them on the shared one, see below).
-
-Every model is used at a **version**, given next to it in `input/*.csv`: a
-release tag of its GitHub repository (e.g. `v1.0.0`), or `live`, the latest
-commit of its main branch (which need not be a release). `chemsampler fetch ID [ID ...]`
-(spaces or commas; `ID` is `live`, `ID@TAG` a given release) tells
-generators, similarity models and annotators apart by itself, and needs at least
-one annotator and one generator or similarity model. It sets
+Every model is used at a **major version** (`v1`), given next to it in
+`input/*.csv` and required everywhere: models run from Ersilia's SIF images, one
+per model and major version (`models-sif` in S3). `chemsampler fetch ID@v1 [ID@v1
+...]` (spaces or commas) tells generators, similarity models and annotators apart
+by itself, and needs at least one generator or similarity model. It sets
 `input/generators.csv` and `input/similarity.csv` to the ids and their versions,
 asking before it changes them (`-f`: without asking); `annotators.csv` stays
 yours (its versions are the ones fetched), and fetch says where it disagrees with
-the ids. Without ids, it lists everything `input/*.csv` names, the `rdkit`
-environment included, and fetches it once you agree (`-f`: without asking).
-Either way it is safe to repeat, and leaves every model at its version:
+the ids. Without ids, it lists every model `input/*.csv` names and fetches them
+once you agree. Either way it is safe to repeat:
 
-- A missing clone is cloned and checked out at its release; an existing one is
-  switched to it (`live`: to its main branch, then pulled). A clone with local changes or local commits is never touched,
-  and `run` refuses a clone that is not at the version its row names. Checkpoints
-  come from S3 as they are now: they are not versioned.
-- An environment is built when missing, and rebuilt (after switching, so against
-  that release's recipe) when a pinned package differs from its recipe (`install.yml`, or the
-  Dockerfile for older models), e.g. `torch: installed 2.8.0, recipe 2.9.1`.
-  Recipe lines that pin nothing (an unpinned package, a GitHub install, a shell
-  line) cannot be compared and count as matching; `fetch` says how many. Don't
-  fetch while a run uses the same models.
-- An environment left half-built by an interrupted run is removed and rebuilt.
-- The RDKit annotators (`mw`, `qed`, `tanimoto`) run in a small `rdkit`
-  environment, here and on a cluster: `chemsampler fetch rdkit` builds it (alone,
-  or with model ids), and so does plain `fetch` when `annotators.csv` lists one;
-  `run` refuses to start without it.
+- By default the images are downloaded on the cluster, one job per image, into
+  the profile's `sif` folder; with `--local`, into `$CHEMSAMPLER_HOME/sif` here.
+- Beside each image, `<image>.json` records what was downloaded (S3's ETag, size,
+  sha256) and what is inside (the exact release, e.g. `v1.1.0`; the model's folder
+  in the image; whether its output is Fixed or Variable).
+- An image already there is not downloaded again. If `models-sif` has rebuilt it
+  since, fetch says so; `-f` replaces it. A run that uses the old one keeps it.
+- The RDKit annotators (`mw`, `qed`, `tanimoto`) need nothing to fetch: they are
+  computed by chemsampler itself, with the RDKit it pins, on the machine that
+  drives the run (a cluster run too).
 
 ## Inputs
 
@@ -128,55 +114,51 @@ picks its winner, and the Python API, in [docs/python.md](docs/python.md).
 
 ## Running on a cluster
 
-`chemsampler run --hpc NAME` sends every model of a round to a Slurm cluster as its
-own job: the similarity and generative models side by side, then, once their
-candidates are put together, one job per annotator (`mw`, `qed` and `tanimoto`
-included). The terminal waits, checking every 10 s (every 60 s once a step passes
-5 minutes), and says how many jobs are pending, running and done; each round is
-ranked as a local run would rank it. Ctrl-C cancels the run's jobs and keeps the
-rounds already finished.
+`chemsampler run` sends every model of a round to a Slurm cluster as its own job
+(`--local` runs them here instead: supported, but slow): the similarity and
+generative models side by side, then, once their candidates are put together,
+one job per Hub annotator (`mw`, `qed` and `tanimoto` are computed here). The
+terminal waits, checking every 10 s (every 60 s once a step passes 5 minutes),
+and says how many jobs are pending, running and done; each round is ranked as a
+local run would rank it. Ctrl-C cancels the run's jobs and keeps the rounds
+already finished.
 
-The cluster is described once, in `hpc.json` in the store, never in a project:
-
-```json
-{"mycluster": {"ssh": "login.example.org", "partition": "cpu",
-               "nodes": ["node01", "node02"], "cpus": 4, "mem": "8G", "time": "01:00:00"}}
-```
-
-The project and the store must be on a filesystem the nodes share, at the same
-paths (set `CHEMSAMPLER_HOME` there); start long runs inside `tmux`. Or add
-`--detach`: the run itself becomes a small job (`env` and `driver` in the
-profile), writes what it would print to `run.log` in its folder, and resumes by
-itself if the cluster preempts it. Every key, and what a run
-leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
+chemsampler, the project and its results stay on your machine: it reaches the
+cluster over `ssh`, copying each job's files there and its output back. The
+cluster is described once, in `hpc.json` in chemsampler's folder, never in a
+project: copy [docs/hpc.example.json](docs/hpc.example.json) and edit it (`ssh`,
+`account`, `partition`, `nodes`, and two folders on the cluster: `sif` for the
+images, `work` for the jobs' files). Start long runs inside `tmux`. Every key,
+and what a run leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
 
 ## CLI
 
 | Command | Description |
 |---|---|
 | `chemsampler init` | Create a project for one analysis's inputs and results. |
-| `chemsampler fetch` | Clone the models at their version, download their checkpoints and build their conda environments, in the store (asks first); `fetch rdkit` builds the RDKit annotators' one. |
+| `chemsampler fetch` | Download the models' SIF images, on the cluster by default or `--local` (asks first). |
 | `chemsampler run` | Generate and score candidate molecules across rounds, saving the result. |
 | `chemsampler resume` | Continue a stopped run from the rounds it finished. |
-| `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation. |
-| `chemsampler catalog` | List the models on this machine; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
-| `chemsampler remove` | Delete models (clone and environment) from the store: `remove ID [ID ...]`, `remove rdkit`, or `--unused` for all the project does not name. Asks first; keeps clones with local work; never edits `input/*.csv`. |
-| `chemsampler store` | Show where models, environments and cluster profiles are kept, and how to move them. |
+| `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation; models run on this machine. |
+| `chemsampler catalog` | List the fetched images (on the cluster, or `--local`), marking those the project uses and naming those it lacks; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
+| `chemsampler remove` | Delete fetched images (on the cluster, or `--local`): `remove ID[@v1] ...`, or `--unused` for all the project does not name at its version. Asks first; never edits `input/*.csv`. |
+| `chemsampler store` | Show chemsampler's folder (this machine's images, the cluster profiles) and how to move it. |
 
 ```bash
-chemsampler fetch eos9p57,eos8nyg rdkit -f      # set the project's samplers (live) and fetch them
-chemsampler fetch eos9p57@v1.0.0 eos8nyg rdkit   # a given release of eos9p57
+chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and fetch them
+chemsampler fetch --local                        # what input/*.csv lists, into this machine
 chemsampler fetch                                # everything input/*.csv lists, after asking
-chemsampler run -p my-run                        # from outside the project
+chemsampler run -p my-run                        # from outside the project, on the default cluster
 chemsampler run --seed-smiles "CCO"              # one seed instead of input/smiles.csv
-chemsampler run --hpc mycluster                  # models as Slurm jobs
-chemsampler run --hpc mycluster --detach         # the run is a job too
+chemsampler run --hpc othercluster              # another profile of hpc.json
+chemsampler run --local                          # every model on this machine (slow)
 chemsampler resume                               # continue the latest run where it stopped
 chemsampler annotate --smiles "CCO"
 chemsampler annotate --source rdkit --model mw --smiles "CCO"   # one model, no project needed
-chemsampler catalog                              # used / version / cloned / env ready, and why a model is not ready
+chemsampler annotate --source ersilia --model eos9ei3@v1 --smiles "CCO"
+chemsampler catalog                              # the cluster's images: used, release, size
 chemsampler catalog --hub --role generators
-chemsampler remove eos9p57                       # clone + environment, after asking
+chemsampler remove eos9p57 --local               # this machine's image, after asking
 chemsampler remove --unused                      # everything input/*.csv does not name
 ```
 

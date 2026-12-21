@@ -399,16 +399,16 @@ def test_a_higher_tanimoto_primary_warns(caplog, verbose_logger):
 
 
 def test_a_tanimoto_annotator_is_scored_against_the_run_s_seed(monkeypatch):
-    from chemsampler import execution
+    from chemsampler.models import _rdkit_scores
 
     seen = []
-    real = execution.LocalExecutor.run_rdkit
+    real = _rdkit_scores.score
 
-    def run_rdkit(self, annotator, smiles_list):
-        seen.append(annotator.args())
-        return real(self, annotator, smiles_list)
+    def score(name, smiles_list, *args):
+        seen.append(list(args))
+        return real(name, smiles_list, *args)
 
-    monkeypatch.setattr(execution.LocalExecutor, "run_rdkit", run_rdkit)
+    monkeypatch.setattr(_rdkit_scores, "score", score)
     annotators = [
         AnnotatorSpec("score", StubAnnotator({"CCO": 1.0, "CO": 2.0}), 0.0, "higher"),
         AnnotatorSpec(
@@ -595,7 +595,7 @@ def test_similarity_is_skipped_with_a_warning_when_there_is_no_seed(
 def test_similarity_model_is_rejected_as_generator():
     with pytest.raises(TypeError, match="similarity="):
         hill_climb(
-            HubSimilarity("eos8nyg", models_dir="models"),
+            HubSimilarity("eos8nyg", "v1"),
             _score_only({"CCO": 1.0}),
             seed_smiles="CCO",
         )
