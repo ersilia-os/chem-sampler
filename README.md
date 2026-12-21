@@ -115,23 +115,21 @@ picks its winner, and the Python API, in [docs/python.md](docs/python.md).
 ## Running on a cluster
 
 `chemsampler run` sends every model of a round to a Slurm cluster as its own job
-(`--local` runs them here instead: supported, but slow): the similarity and generative models side by side, then, once their
-candidates are put together, one job per annotator (`mw`, `qed` and `tanimoto`
-included). The terminal waits, checking every 10 s (every 60 s once a step passes
-5 minutes), and says how many jobs are pending, running and done; each round is
-ranked as a local run would rank it. Ctrl-C cancels the run's jobs and keeps the
-rounds already finished.
+(`--local` runs them here instead: supported, but slow): the similarity and
+generative models side by side, then, once their candidates are put together,
+one job per Hub annotator (`mw`, `qed` and `tanimoto` are computed here). The
+terminal waits, checking every 10 s (every 60 s once a step passes 5 minutes),
+and says how many jobs are pending, running and done; each round is ranked as a
+local run would rank it. Ctrl-C cancels the run's jobs and keeps the rounds
+already finished.
 
-The cluster is described once, in `hpc.json` in the store, never in a project:
-copy [docs/hpc.example.json](docs/hpc.example.json) and edit it. Its `default`
-key names the profile used unless a command says `--hpc NAME`.
-
-The project and the store must be on a filesystem the nodes share, at the same
-paths (set `CHEMSAMPLER_HOME` there); start long runs inside `tmux`. Or add
-`--detach`: the run itself becomes a small job (`env` and `driver` in the
-profile), writes what it would print to `run.log` in its folder, and resumes by
-itself if the cluster preempts it. Every key, and what a run
-leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
+chemsampler, the project and its results stay on your machine: it reaches the
+cluster over `ssh`, copying each job's files there and its output back. The
+cluster is described once, in `hpc.json` in chemsampler's folder, never in a
+project: copy [docs/hpc.example.json](docs/hpc.example.json) and edit it (`ssh`,
+`account`, `partition`, `nodes`, and two folders on the cluster: `sif` for the
+images, `work` for the jobs' files). Start long runs inside `tmux`. Every key,
+and what a run leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
 
 ## CLI
 
@@ -154,7 +152,6 @@ chemsampler run -p my-run                        # from outside the project, on 
 chemsampler run --seed-smiles "CCO"              # one seed instead of input/smiles.csv
 chemsampler run --hpc othercluster              # another profile of hpc.json
 chemsampler run --local                          # every model on this machine (slow)
-chemsampler run --detach                         # the run is a job too
 chemsampler resume                               # continue the latest run where it stopped
 chemsampler annotate --smiles "CCO"
 chemsampler annotate --source rdkit --model mw --smiles "CCO"   # one model, no project needed

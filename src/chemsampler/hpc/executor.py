@@ -1,7 +1,13 @@
-"""Running a round's models as Slurm jobs, side by side (`run --hpc NAME`)."""
+"""Running a round's models as Slurm jobs, side by side (`run --hpc NAME`).
+
+The run, its folder and every job's files stay on this machine. A job's folder
+is copied to the cluster (the profile's `work`), run there, and its output and
+logs copied back: this machine only talks to the cluster over ssh.
+"""
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import threading
@@ -16,11 +22,16 @@ import pandas as pd
 from ..execution import Ran
 from .jobs import Job, stage_folder, write_model_job, write_script_job
 from .profiles import Profile, load_profile
-from .slurm import DONE, FAILED, PENDING, RUNNING, Cluster, sbatch_argv
+from .slurm import DONE, FAILED, PENDING, RUNNING, Cluster, ClusterImages, sbatch_argv
 
-#: How long a job's output may take to show on the shared disk once Slurm says
-#: the job completed: network filesystems cache what a folder holds.
+#: How long a job's output may take to show on the cluster's disk once Slurm
+#: says the job completed (network filesystems cache what a folder holds), and
+#: how often it is looked for meanwhile.
 OUTPUT_GRACE_SECONDS = 60
+_OUTPUT_RETRY_SECONDS = 5
+
+#: What is copied back from a job's folder on the cluster.
+_RESULTS = ("output.csv", "slurm.out", "slurm.err")
 
 #: Jobs are checked every `_FAST_CHECK_SECONDS` for the first `_FAST_FOR_SECONDS`
 #: of a step (most jobs take seconds), then every `_SLOW_CHECK_SECONDS`.
@@ -67,6 +78,9 @@ class SlurmExecutor:
     run_dir : str or Path
         The folder the jobs' folders go in (its `jobs/`), with `jobs.json`: one
         seed's folder of the run (see `for_folder`).
+    there : str
+        The same folder on the cluster, in the profile's `work`: the jobs'
+        folders are copied there and run from there.
     cluster : Cluster, optional
         What submits and checks the jobs (by default, the profile's).
     say : callable, optional
@@ -78,12 +92,18 @@ class SlurmExecutor:
         profile: Profile,
         run_dir,
         *,
+        there: str,
         cluster=None,
         say=click.echo,
     ):
         self.profile = profile
         self.run_dir = Path(run_dir)
+        self.there = there
         self.cluster = cluster or Cluster(profile)
+        #: Each Hub model's image record, by model id (see `prepare`).
+        self.images: dict[str, dict] = {}
+        #: The node this step's jobs go to (see `stage`).
+        self._node: str | None = None
         self.say = say
         self._lock = threading.Condition()
         self._jobs: list[Job] = []
@@ -113,23 +133,19 @@ class SlurmExecutor:
 
     def run_model(self, model, smiles_list: list[str]) -> Ran:
         """Run a Hub model as one job and read its output as a local run would."""
+        record = self.images.get(model.model_id)
+        if record is None:
+            raise RuntimeError(f"{model.model_id}: no image was checked for it")
         job = self._new_job(model.model_id)
-        profile = self.profile
-        write_model_job(
-            job,
-            model,
-            smiles_list,
-            images=profile.local_path(profile.sif),
-            there=profile.sif,
-            where=profile.cluster_path,
-        )
+        there = self._there(job.folder)
+        write_model_job(job, model, smiles_list, record, self.profile.sif, there)
         self._run(job)
         return Ran(pd.read_csv(job.folder / "output.csv"), job.state.elapsed or 0.0)
 
     def run_script(self, name: str, body: str) -> pd.DataFrame:
         """Run a shell script of chemsampler's own as one job; its `output.csv`."""
         job = self._new_job(name)
-        write_script_job(job, body, self.profile.cluster_path)
+        write_script_job(job, body, self._there(job.folder))
         self._run(job)
         return pd.read_csv(job.folder / "output.csv", dtype=str, keep_default_na=False)
 
@@ -141,6 +157,7 @@ class SlurmExecutor:
             self._number = self._number + 1 if number is None else number
             self._label, self._began, self._counts = label, time.monotonic(), None
             self._set_aside(stage_folder(self.run_dir, self._number, label))
+        self._node = self._pick_node()
         yield
         jobs = self._stage_jobs()
         if jobs:
@@ -154,7 +171,22 @@ class SlurmExecutor:
         A new executor on the same profile and cluster whose jobs, and
         `jobs.json`, go in `folder` (one seed's folder of the run).
         """
-        return SlurmExecutor(self.profile, folder, cluster=self.cluster, say=self.say)
+        executor = SlurmExecutor(
+            self.profile,
+            folder,
+            there=self._there(folder),
+            cluster=self.cluster,
+            say=self.say,
+        )
+        executor.images = self.images
+        return executor
+
+    def clean_up(self) -> None:
+        """Delete this folder's copy on the cluster (the run is over)."""
+        try:
+            self.cluster.remove(self.there)
+        except RuntimeError as e:
+            self.say(f"Could not delete {self.there} on the cluster: {e}")
 
     def __enter__(self):
         self._take_over()
@@ -257,6 +289,21 @@ class SlurmExecutor:
 
     # --- jobs -----------------------------------------------------------------------
 
+    def _there(self, folder) -> str:
+        """A folder of the run (here) as its copy on the cluster."""
+        rest = Path(folder).relative_to(self.run_dir).as_posix()
+        return self.there if rest == "." else posixpath.join(self.there, rest)
+
+    def _pick_node(self) -> str | None:
+        """The node for this step's jobs: the profile's with the most idle CPUs."""
+        nodes = self.profile.nodes
+        if not nodes:
+            return None
+        try:
+            return self.cluster.pick_node(nodes)
+        except RuntimeError:  # Slurm did not answer: the last choice is as good
+            return self._node or nodes[0]
+
     def _new_job(self, model_id: str) -> Job:
         with self._lock:
             base = stage_folder(self.run_dir, self._number, self._label)
@@ -267,7 +314,9 @@ class SlurmExecutor:
             return Job(stage=self._label, model_id=model_id, folder=folder)
 
     def _run(self, job: Job) -> None:
-        argv = sbatch_argv(self.profile, job.model_id, job.name, job.folder)
+        there = self._there(job.folder)
+        self.cluster.send(job.folder, there)
+        argv = sbatch_argv(self.profile, job.model_id, job.name, there, self._node)
         [job.job_id] = self.cluster.submit([argv])
         with self._lock:
             self._jobs.append(job)
@@ -285,18 +334,28 @@ class SlurmExecutor:
                 if job.state is not None and job.state.category == DONE:
                     break
                 self._lock.wait(timeout=1.0)
-        self._wait_for_output(job)
+        self._collect(job)
 
-    def _wait_for_output(self, job: Job) -> None:
-        output = job.folder / "output.csv"
+    def _collect(self, job: Job) -> None:
+        """Copy the job's output and logs back from the cluster."""
+        there = self._there(job.folder)
         deadline = time.monotonic() + OUTPUT_GRACE_SECONDS
-        while not output.exists():
+        while True:
+            try:
+                got = self.cluster.receive(there, job.folder, _RESULTS)
+            except RuntimeError as e:
+                got, error = [], e
+            else:
+                error = None
+            if "output.csv" in got:
+                return
             if time.monotonic() > deadline:
+                why = f" ({error})" if error else ""
                 raise RuntimeError(
                     f"{job.model_id}: Slurm job {job.job_id} completed but its output "
-                    f"never appeared; see {job.folder / 'slurm.err'}"
+                    f"never appeared in {there}{why}; see {job.folder / 'slurm.err'}"
                 )
-            if self._stop.wait(1.0):
+            if self._stop.wait(_OUTPUT_RETRY_SECONDS):
                 raise RuntimeError("the run was stopped")
 
     def _watch(self) -> None:
@@ -353,6 +412,10 @@ class SlurmExecutor:
     def _failure_message(self, job: Job) -> str:
         state = job.state
         log = job.folder / "slurm.err"
+        try:  # its logs, copied back
+            self.cluster.receive(self._there(job.folder), job.folder, _RESULTS[1:])
+        except RuntimeError:
+            pass
         on = f" on {state.node}" if state.node else ""
         message = (
             f"{job.model_id}: Slurm job {job.job_id} ended {state.state}{on} "
@@ -416,11 +479,12 @@ class SlurmExecutor:
 def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
     """
     Load profile `name` and check, before any job is sent, that this run can go
-    to the cluster: an image for every Hub model in the profile's `sif` folder,
-    Slurm reachable, its partition and nodes there, and the run's and the
-    images' folders visible from it. RDKit annotators need nothing: they run here.
+    to the cluster: the profile names `sif` and `work`, an image for every Hub
+    model is in `sif`, and Slurm, singularity, the account, partition and nodes
+    are there. RDKit annotators need nothing: they run here.
 
-    The images' records are kept as `executor.images`, by model id.
+    The run's jobs go to `<work>/<project>/<run>` on the cluster. The images'
+    records are kept as `executor.images`, by model id.
 
     Raises
     ------
@@ -431,30 +495,34 @@ def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
 
     profile = load_profile(name)
     problems, images = [], {}
-    if profile.sif is None:
-        problems.append(
-            f"profile {name!r} has no 'sif': the folder of the models' images, as "
-            "the nodes see it (see docs/hpc.md)"
-        )
-    elif inputs.versions:
-        try:
-            images = find_images(
-                inputs.versions, profile.local_path(profile.sif), "chemsampler fetch"
+    for key, what in (
+        ("sif", "the folder of the models' images"),
+        ("work", "a folder for the jobs' files while a run lasts"),
+    ):
+        if getattr(profile, key) is None:
+            problems.append(
+                f"profile {name!r} has no '{key}': {what}, on the cluster "
+                "(see docs/hpc.md)"
             )
-        except ValueError as e:
-            problems.append(str(e))
+    run_dir = Path(run_dir).absolute()
+    there = posixpath.join(profile.work or "", run_dir.parent.parent.name, run_dir.name)
     cluster = Cluster(profile)
     if not problems:
-        folders = [Path(run_dir).parent, Path(profile.local_path(profile.sif))]
         try:
-            problems += cluster.preflight(folders)
-        except RuntimeError as e:
+            problems += cluster.preflight(folders=[profile.sif], make=[there])
+            if not problems and inputs.versions:
+                images = find_images(
+                    inputs.versions,
+                    ClusterImages(cluster, profile.sif),
+                    f"chemsampler fetch --hpc {name}",
+                )
+        except (RuntimeError, ValueError) as e:
             problems.append(str(e))
     if problems:
         raise ValueError(
             f"cannot run on the cluster of profile {name!r}:\n  - "
             + "\n  - ".join(problems)
         )
-    executor = SlurmExecutor(profile, run_dir, cluster=cluster, say=say)
+    executor = SlurmExecutor(profile, run_dir, there=there, cluster=cluster, say=say)
     executor.images = images
     return executor

@@ -103,16 +103,40 @@ def read_record(folder, name: str) -> dict | None:
 _RUN_ENV = {"PYTHONNOUSERSITE": "1"}
 
 
-def find_images(versions: dict, folder, hint: str) -> dict[str, dict]:
+class ImageFolder:
     """
-    The record of each model's image in `folder`, by model id.
+    A folder of images on this machine. `ClusterImages` (in `chemsampler.hpc`)
+    is the same for a cluster's folder, read and written over ssh.
+    """
+
+    def __init__(self, folder):
+        self.folder = Path(folder).absolute()
+
+    @property
+    def where(self) -> str:
+        """The folder, as the machine that runs the models sees it."""
+        return str(self.folder)
+
+    def records(self, names) -> dict[str, dict]:
+        """The record of each image of `names` that is here with its record."""
+        found = {name: read_record(self.folder, name) for name in names}
+        return {name: record for name, record in found.items() if record is not None}
+
+    def save(self, name: str, record: dict) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        _write_record(self.folder, name, record)
+
+
+def find_images(versions: dict, images, hint: str) -> dict[str, dict]:
+    """
+    The record of each model's image, by model id.
 
     Parameters
     ----------
     versions : dict
         Each Hub model's major version, by model id.
-    folder : str or Path
-        The images' folder, as this machine sees it.
+    images : ImageFolder, ClusterImages, str or Path
+        Where the images are (a path: a folder on this machine).
     hint : str
         The fetch command that gets the missing ones, e.g. `chemsampler fetch --local`.
 
@@ -121,16 +145,16 @@ def find_images(versions: dict, folder, hint: str) -> dict[str, dict]:
     ValueError
         Naming every model whose image (or its record) is not there.
     """
-    found, missing = {}, []
-    for model_id, version in versions.items():
-        record = read_record(folder, image_name(model_id, version))
-        if record is None:
-            missing.append(f"{model_id} {version}")
-        else:
-            found[model_id] = record
+    if isinstance(images, (str, Path)):
+        images = ImageFolder(images)
+    names = {m: image_name(m, v) for m, v in versions.items()}
+    records = images.records(list(names.values())) if names else {}
+    missing = [f"{m} {versions[m]}" for m, name in names.items() if name not in records]
     if missing:
-        raise ValueError(f"no image in {folder} for {', '.join(missing)}: run `{hint}`")
-    return found
+        raise ValueError(
+            f"no image in {images.where} for {', '.join(missing)}: run `{hint}`"
+        )
+    return {m: records[name] for m, name in names.items()}
 
 
 def run_argv(image: str, framework: str, folder: str, output: str, env=None) -> list:
@@ -275,25 +299,21 @@ def _write_record(folder, name: str, record: dict) -> None:
 
 def fetch_images(
     versions: dict,
-    folder,
+    images,
     *,
-    there: str | None = None,
     run=run_here,
     map_=map,
     force: bool = False,
 ) -> list[Fetched]:
     """
-    Fetch the images of these models into `folder`, unless already there.
+    Fetch the images of these models into `images`, unless already there.
 
     Parameters
     ----------
     versions : dict
         Model id -> major version (`v1`).
-    folder : str or Path
-        The images' folder, as this machine sees it.
-    there : str, optional
-        The same folder as the machine that runs the downloads sees it (a
-        cluster's path); by default `folder`.
+    images : ImageFolder, ClusterImages, str or Path
+        The images' folder: here (a path) or a cluster's.
     run : callable, optional
         `run(model_id, script_body)` -> the script's result table: here
         (`run_here`) or as a cluster job.
@@ -308,12 +328,14 @@ def fetch_images(
     list[Fetched]
         One per model, in order.
     """
-    folder = Path(folder).absolute()  # the script runs in a folder of its own
-    there = str(folder) if there is None else there
-    folder.mkdir(parents=True, exist_ok=True)
+    if isinstance(images, (str, Path)):
+        images = ImageFolder(images)
+    there = images.where  # the script runs in a folder of its own: a whole path
+    names = {m: image_name(m, check_version(m, v)) for m, v in versions.items()}
+    known = images.records(list(names.values()))
     results, todo = {}, []
     for model_id, version in versions.items():
-        name = image_name(model_id, check_version(model_id, version))
+        name = names[model_id]
         try:
             found = remote(name)
         except RuntimeError as e:
@@ -324,7 +346,7 @@ def fetch_images(
                 model_id, version, "failed", f"no image {name} in models-sif"
             )
             continue
-        record = read_record(folder, name)
+        record = known.get(name)
         if record is not None and record.get("etag") == found.etag:
             results[model_id] = Fetched(model_id, version, "present", record["tag"])
         elif record is not None and not force:
@@ -347,7 +369,10 @@ def fetch_images(
         if "error" in row:
             return Fetched(model_id, version, "failed", row["error"])
         record = _record(model_id, version, name, found, row)
-        _write_record(folder, name, record)
+        try:
+            images.save(name, record)
+        except (OSError, RuntimeError) as e:
+            return Fetched(model_id, version, "failed", f"cannot save its record: {e}")
         return Fetched(model_id, version, "downloaded", record["tag"])
 
     for fetched in map_(download, todo):

@@ -1,5 +1,8 @@
 """One cluster job: its folder in the run, and the `job.sh` a node runs.
 
+The folder is written here, in the run's folder, then copied to the cluster
+(`Cluster.send`); `job.sh` names the cluster's copy.
+
 A node needs only singularity: a Hub model runs from its SIF image, as
 `HubModel` does here, with the job's folder bound in. The output is written under
 another name and renamed when complete, so a job that is preempted and starts
@@ -76,23 +79,21 @@ def stage_folder(run_dir, number: int, label: str) -> Path:
 
 
 def write_model_job(
-    job: Job, model, smiles_list: list[str], images, there: str, where=str
+    job: Job, model, smiles_list: list[str], record: dict, images: str, there: str
 ) -> None:
     """
-    The input and `job.sh` of a Hub model's job: its image, read from `images`
-    here and from `there` on the cluster; `where` gives a path as the cluster
-    sees it (`Profile.cluster_path`).
+    The input and `job.sh` of a Hub model's job, which runs its image from
+    `images` (the cluster's folder; `record` is the image's) in `there`, the
+    job's folder on the cluster.
     """
-    _, record = model.image(images)
-    image = f"{there.rstrip('/')}/{sif.image_name(model.model_id, model.version)}"
+    image = f"{images.rstrip('/')}/{sif.image_name(model.model_id, model.version)}"
     _write_input(job, smiles_list)
     q = shlex.quote
-    folder = where(job.folder)
     script = _HEADER.format(
-        what=model.model_id, count=len(smiles_list), folder=q(folder)
+        what=model.model_id, count=len(smiles_list), folder=q(there)
     )
     argv = sif.run_argv(
-        image, record["framework"], folder, "output.partial.csv", env=_THREADS
+        image, record["framework"], there, "output.partial.csv", env=_THREADS
     )
     variables = argv.index("--env") + 1  # double quotes: bash expands $threads
     script += (
@@ -102,16 +103,17 @@ def write_model_job(
     _finish_script(job, script)
 
 
-def write_script_job(job: Job, body: str, where=str) -> None:
+def write_script_job(job: Job, body: str, there: str) -> None:
     """
     The `job.sh` of a job that runs a shell script of chemsampler's own (an
-    image download): `body` writes `output.partial.csv`. Nothing is put on PATH.
+    image download) in `there`, the job's folder on the cluster: `body` writes
+    `output.partial.csv`. Nothing is put on PATH.
     """
     job.folder.mkdir(parents=True, exist_ok=True)
     script = (
         f"#!/bin/bash\n# Written by chemsampler: {job.model_id}.\n"
         "set -uo pipefail\n"
-        f"cd {shlex.quote(where(job.folder))}\n"
+        f"cd {shlex.quote(there)}\n"
         "rm -f output.csv output.partial.csv\n"
     )
     _finish_script(job, script + body)

@@ -1,7 +1,6 @@
 import dataclasses
 import datetime
 import sys
-from pathlib import Path
 
 import click
 
@@ -135,22 +134,33 @@ def _fetch_here(versions: dict, force: bool):
 
 
 def _fetch_there(name: str, versions: dict, force: bool):
-    """Download on the cluster, one job per image, into the profile's `sif`."""
+    """
+    Download on the cluster, one job per image, into the profile's `sif`. The
+    jobs' folders are kept here, in `$CHEMSAMPLER_HOME/fetch/<time>`.
+    """
+    from ... import store
     from ...hpc.executor import SlurmExecutor
     from ...hpc.profiles import load_profile
+    from ...hpc.slurm import ClusterImages
     from ...hub.sif import fetch_images
 
     profile = load_profile(name)
-    if profile.sif is None:
-        raise ValueError(
-            f"profile {name!r} has no 'sif': the folder for the models' images, "
-            "as the nodes see it (see docs/hpc.md)"
-        )
-    folder = Path(profile.local_path(profile.sif))
-    folder.mkdir(parents=True, exist_ok=True)
+    for key, what in (
+        ("sif", "the folder for the models' images"),
+        ("work", "a folder for the jobs' files"),
+    ):
+        if getattr(profile, key) is None:
+            raise ValueError(
+                f"profile {name!r} has no '{key}': {what}, on the cluster "
+                "(see docs/hpc.md)"
+            )
     stamp = datetime.datetime.now().astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-    executor = SlurmExecutor(profile, folder / ".fetch" / stamp)
-    problems = executor.cluster.preflight([folder])
+    folder, n = store.home() / "fetch" / stamp, 2
+    while folder.exists():  # two fetches in one second
+        folder, n = folder.with_name(f"{stamp}-{n}"), n + 1
+    there = f"{profile.work}/fetch/{folder.name}"
+    executor = SlurmExecutor(profile, folder, there=there)
+    problems = executor.cluster.preflight(make=[profile.sif, there])
     if problems:
         raise ValueError(
             f"cannot fetch on the cluster of profile {name!r}:\n  - "
@@ -160,15 +170,13 @@ def _fetch_there(name: str, versions: dict, force: bool):
         f"Fetching {len(versions)} image(s) on the cluster of profile {name!r}, "
         f"into {profile.sif}; one job per image to download"
     )
+    images = ClusterImages(executor.cluster, profile.sif)
     with executor, executor.stage("fetch"):
-        return fetch_images(
-            versions,
-            folder,
-            there=profile.sif,
-            run=executor.run_script,
-            map_=executor.map,
-            force=force,
+        fetched = fetch_images(
+            versions, images, run=executor.run_script, map_=executor.map, force=force
         )
+    executor.clean_up()
+    return fetched
 
 
 def _what(plan) -> str:

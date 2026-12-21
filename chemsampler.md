@@ -236,9 +236,9 @@ When unsure whether something is the user's call, treat it as theirs and ask.
      (in the store) names as `default`; `--hpc NAME` picks another; `--local`
      runs them on this machine, which is slow and only for small tests (see
      `docs/hpc.md`). Without an `hpc.json` the run stops: write one from
-     `docs/hpc.example.json`, or pass `--local`.
-     With `--detach` the run itself becomes a job (the profile needs `env`):
-     the command returns at once and the run is followed in its `run.log`.
+     `docs/hpc.example.json`, or pass `--local`. chemsampler stays on this
+     machine and reaches the cluster over ssh; keep the terminal open (or use
+     `tmux`) until the run ends.
 
    Every Hub model runs from its SIF image (`singularity exec --cleanenv`),
    which `chemsampler fetch` downloads: into the cluster profile's `sif`

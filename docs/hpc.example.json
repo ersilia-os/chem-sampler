@@ -2,13 +2,15 @@
   "default": "mycluster",
   "mycluster": {
     "ssh": "login.example.org",
+    "account": "mylab",
     "partition": "cpu",
     "qos": "normal",
     "nodes": ["node01", "node02"],
     "cpus": 4,
     "mem": "8G",
     "time": "01:00:00",
+    "models": {"eos8nyg": {"mem": "16G"}},
     "sif": "/shared/sif",
-    "models": {"eos8nyg": {"mem": "16G"}}
+    "work": "/scratch/me/chemsampler-work"
   }
 }
