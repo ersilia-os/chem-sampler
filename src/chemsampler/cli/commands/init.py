@@ -31,6 +31,7 @@ def _folder_to_enter(root: Path) -> str:
 )
 def init_cmd(path: str | None) -> None:
     """Create a new project folder (input/ and runs/) for one analysis."""
+    from ...hpc.profiles import default_name
     from ...project import create_project, find_project
 
     # abspath, not resolve: a dangling symlink must count as taken, not be followed
@@ -75,3 +76,15 @@ def init_cmd(path: str | None) -> None:
         f"Next: cd {_folder_to_enter(root)}, edit input/*.csv, then run "
         "`chemsampler fetch`."
     )
+    try:
+        default_name()
+    except ValueError as e:
+        if "no cluster profile" in str(e):
+            advice = (
+                f"{str(e).split(':')[0]}. Write one (`chemsampler config "
+                "--example`, then `chemsampler config --check`), or add --local "
+                "to fetch and run."
+            )
+        else:
+            advice = f"{e} (`chemsampler config` shows the settings)."
+        click.secho(f"Before fetch: {advice}", fg="yellow")

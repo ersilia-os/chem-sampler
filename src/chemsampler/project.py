@@ -6,7 +6,6 @@ Switching project is `cd`.
 """
 
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -123,8 +122,8 @@ def create_project(root) -> list[str]:
     """
     Create a project in `root`, adding whatever is missing and changing nothing else.
 
-    Writes the marker file, with every path absolute so it shows where everything
-    is; the two folders it owns and a template of each input CSV. Anything that
+    Writes the marker file, with its folders relative to it so a copied or moved
+    project keeps working; the two folders it owns and a template of each input CSV. Anything that
     already exists, including inputs the user has edited, is left untouched, so
     running it again is safe.
 
@@ -146,9 +145,7 @@ def create_project(root) -> list[str]:
             path.write_text(text)
             created.append(str(path.relative_to(root)))
 
-    # abspath, not resolve: the paths should read as the user named them
-    here = Path(os.path.abspath(root))
-    marker = {key: str(here / name) for key, name in FOLDER_KEYS.items()}
+    marker = dict(FOLDER_KEYS)
     root.mkdir(parents=True, exist_ok=True)
     write_if_absent(root / PROJECT_FILE, json.dumps(marker, indent=2) + "\n")
     project = Project.load(root)

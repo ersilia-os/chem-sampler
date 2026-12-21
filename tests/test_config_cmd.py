@@ -151,3 +151,42 @@ def test_check_without_a_profile_says_so(store_root):
 def test_each_command_is_described_in_one_paragraph(name):
     # details belong in the README and docs/, not in --help
     assert "\n\n" not in (cli.commands[name].help or "").strip()
+
+
+def _local_bin(tmp_path, names):
+    bin_ = tmp_path / "local-bin"
+    bin_.mkdir()
+    for name in names:
+        (bin_ / name).write_text("#!/bin/bash\n")
+        (bin_ / name).chmod(0o755)
+    return str(bin_)
+
+
+def test_check_local_says_this_machine_is_ready(store_root, tmp_path, monkeypatch):
+    folder = tmp_path / "disk" / "sif"
+    write_profiles(store_root, {}, sif=str(folder))
+    path = _local_bin(tmp_path, ["singularity", "curl", "sha256sum"])
+    monkeypatch.setenv("PATH", path)
+
+    result = _config("--check", "--local")
+
+    assert result.exit_code == 0, result.output
+    assert f"0 image(s) in {folder}" in result.output
+    assert "ready for --local runs" in result.output
+    assert folder.is_dir()
+
+
+def test_check_local_names_what_is_missing(store_root, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", _local_bin(tmp_path, ["curl", "sha256sum"]))
+
+    result = _config("--check", "--local")
+
+    assert result.exit_code == 1
+    assert "singularity (Apptainer provides it)" in result.output
+
+
+def test_local_and_hpc_together_are_refused(store_root):
+    result = _config("--check", "--local", "--hpc", "lab")
+
+    assert result.exit_code == 1
+    assert "not both" in result.output

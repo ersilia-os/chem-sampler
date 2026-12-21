@@ -23,19 +23,27 @@ _PLACEHOLDER = "/path/to/.chemsampler"
     help="The profile --check checks (default: config.json's `default`).",
 )
 @click.option(
+    "--local",
+    is_flag=True,
+    help="With --check: check this machine for --local runs instead of a cluster.",
+)
+@click.option(
     "--example", is_flag=True, help="Print an example config.json to copy and edit."
 )
-def config_cmd(check: bool, hpc: str | None, example: bool) -> None:
-    """Show chemsampler's folder and its config.json (cluster profiles, local images), check a cluster profile with --check, or print an example with --example."""
+def config_cmd(check: bool, hpc: str | None, local: bool, example: bool) -> None:
+    """Show chemsampler's folder and its config.json (cluster profiles, local images), check a cluster profile (or this machine, with --local) with --check, or print an example with --example."""
     from ...hpc.profiles import EXAMPLE
 
     if example:
         click.echo(json.dumps(EXAMPLE, indent=2))
         return
+    if hpc is not None and local:
+        click.secho("give --hpc NAME or --local, not both", fg="red", err=True)
+        sys.exit(1)
     if check:
-        sys.exit(_check(hpc))
-    if hpc is not None:
-        click.secho("--hpc goes with --check", fg="red", err=True)
+        sys.exit(_check_here() if local else _check(hpc))
+    if hpc is not None or local:
+        click.secho("--hpc and --local go with --check", fg="red", err=True)
         sys.exit(1)
     _show()
 
@@ -175,4 +183,44 @@ def _check(hpc: str | None) -> int:
         f"  {len(images)} image(s) in {profile.sif}; jobs' files in {profile.work}"
     )
     click.secho(f"Profile {name!r} is ready.", fg="green")
+    return 0
+
+
+#: What `--local` runs need here: singularity runs the images; fetch downloads
+#: with curl and checks with sha256sum.
+_LOCAL_COMMANDS = ("singularity", "curl", "sha256sum")
+
+
+def _check_here() -> int:
+    """Check this machine for `--local` runs; print what was found. 0 if ready."""
+    import shutil
+
+    from ... import store
+    from ...hub.sif import ImageFolder
+
+    click.echo("Checking this machine for --local runs...")
+    problems = [
+        f"command not found here: {name}"
+        + (" (Apptainer provides it)" if name == "singularity" else "")
+        for name in _LOCAL_COMMANDS
+        if shutil.which(name) is None
+    ]
+    try:
+        folder = store.local_sif()
+    except ValueError as e:
+        problems.append(str(e))
+        folder = None
+    if folder is not None:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            problems.append(f"cannot make {folder}: {e}")
+    if problems:
+        click.secho("This machine is not ready:", fg="red")
+        for problem in problems:
+            click.echo(f"  - {problem}")
+        return 1
+    images = ImageFolder(folder).listing()
+    click.echo(f"  {len(images)} image(s) in {folder}")
+    click.secho("This machine is ready for --local runs.", fg="green")
     return 0

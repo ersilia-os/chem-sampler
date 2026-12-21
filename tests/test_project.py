@@ -14,6 +14,8 @@ from chemsampler.project import (
     find_project,
 )
 
+from .conftest import write_profiles
+
 
 def test_init_creates_only_what_a_project_owns(tmp_path):
     created = create_project(tmp_path / "run")
@@ -21,10 +23,10 @@ def test_init_creates_only_what_a_project_owns(tmp_path):
     root = tmp_path / "run"
     # no .gitignore: a project is not a git repository, what to version is the user's
     assert sorted(p.name for p in root.iterdir()) == [PROJECT_FILE, "input", "runs"]
-    # absolute, so the file shows where everything is
+    # relative, so a copied or moved project keeps working
     assert json.loads((root / PROJECT_FILE).read_text()) == {
-        "path_to_input": str(root / "input"),
-        "path_to_runs": str(root / "runs"),
+        "path_to_input": "input",
+        "path_to_runs": "runs",
     }
     for name in TEMPLATES:
         assert (root / "input" / name).is_file()
@@ -264,8 +266,8 @@ def test_init_records_the_project_s_folders(here, store_root):
 
     assert result.exit_code == 0, result.output
     assert json.loads((here / "run" / PROJECT_FILE).read_text()) == {
-        "path_to_input": str(here / "run" / "input"),
-        "path_to_runs": str(here / "run" / "runs"),
+        "path_to_input": "input",
+        "path_to_runs": "runs",
     }
     assert not store_root.exists()  # fetch makes it
 
@@ -275,3 +277,29 @@ def test_init_no_longer_takes_model_folders(here):
 
     assert result.exit_code == 2 and "No such option" in result.output
     assert not (here / "run").exists()
+
+
+def test_a_copied_project_uses_its_own_folders(here, store_root):
+    import shutil
+
+    init("-p", "run")
+    shutil.copytree(here / "run", here / "copy")
+    (here / "copy" / "input" / "smiles.csv").write_text("smiles\nCCO\n")
+
+    assert load_seeds(config=str(here / "copy" / PROJECT_FILE)) == ("CCO",)
+
+
+def test_init_says_to_set_up_a_cluster_when_there_is_none(here, store_root):
+    result = init("-p", "run")
+
+    assert "Before fetch: no cluster profile" in result.output
+    assert "chemsampler config --example" in result.output
+
+
+def test_init_says_nothing_more_with_a_cluster_profile(here, store_root):
+    write_profiles(store_root, {"lab": {}})
+
+    result = init("-p", "run")
+
+    assert result.exit_code == 0, result.output
+    assert "Before fetch" not in result.output

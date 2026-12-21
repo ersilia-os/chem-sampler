@@ -45,6 +45,7 @@ not part of a project or of chemsampler, since it names hosts and nodes.
 chemsampler config --example > ~/.chemsampler/config.json   # then edit it
 chemsampler config                                          # show what it says
 chemsampler config --check                                  # check the default cluster over ssh
+chemsampler config --check --local                          # or this machine, for --local runs
 ```
 
 ```json
@@ -92,7 +93,9 @@ are refused.
 
 `chemsampler config --check [--hpc NAME]` runs the checks of the next section
 over ssh, without sending a job, makes `work` if it is missing, and counts the
-images in `sif`.
+images in `sif`. `chemsampler config --check --local` checks this machine
+instead: `singularity` (Apptainer provides it), `curl` and `sha256sum`, and the
+local `sif` folder (made if missing).
 
 ## Before the first job
 

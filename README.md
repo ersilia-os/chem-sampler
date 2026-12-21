@@ -50,9 +50,9 @@ inside it, or on any project with `-p PATH`. Each run writes a dated folder unde
 `runs/` with an `inputs.json` of the models and the options it ran with, and one
 folder per seed (`seed1/`, `seed2/`, ...: the seeds are climbed one after
 another) with its `summary.csv` and one `round<n>.csv` per round. `inputs.json`
-also records the image each model ran from: its exact release and sha256. The
-paths are absolute: a copied project is refused until its `chemsampler.json`
-names its own `input/` and `runs/`.
+also records the image each model ran from: its exact release and sha256. A
+project can be copied or moved: `chemsampler.json` names its folders relative
+to itself.
 
 Rounds are saved as they finish, with a copy of the inputs. A run stopped in any
 way (Ctrl-C, a failed model, a closed terminal, a cancelled job) continues with
@@ -143,7 +143,7 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 | `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation; models run on this machine. |
 | `chemsampler catalog` | List the fetched images (on the cluster, or `--local`), marking those the project uses and naming those it lacks; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
 | `chemsampler remove` | Delete fetched images (on the cluster, or `--local`): `remove ID[@v1] ...`, or `--unused` for all the project does not name at its version. Asks first; never edits `input/*.csv`. |
-| `chemsampler config` | Show this machine's settings (`config.json`: cluster profiles, local images); `--check` checks a cluster over ssh, `--example` prints a file to start from. |
+| `chemsampler config` | Show this machine's settings (`config.json`: cluster profiles, local images); `--check` checks a cluster over ssh (or this machine, with `--local`), `--example` prints a file to start from. |
 
 ```bash
 chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and fetch them
