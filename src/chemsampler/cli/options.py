@@ -1,5 +1,7 @@
 """Options shared by several commands."""
 
+import contextlib
+import logging
 import sys
 
 import click
@@ -54,6 +56,69 @@ def mode_options(command):
         default=None,
         help="Cluster profile from hpc.json (default: its `default`; see docs/hpc.md).",
     )(command)
+
+
+@contextlib.contextmanager
+def quiet_logs():
+    """Hide the loaders' progress lines: a listing should print only the listing."""
+    from ..utils.logging import logger
+
+    previous = logger.logger.level
+    logger.logger.setLevel(logging.WARNING)
+    try:
+        yield
+    finally:
+        logger.logger.setLevel(previous)
+
+
+def image_options(command):
+    """`--hpc NAME` and `--local`, for a command that looks at fetched images."""
+    command = click.option(
+        "--local",
+        is_flag=True,
+        default=False,
+        help="The images on this machine instead of a cluster's.",
+    )(command)
+    return click.option(
+        "--hpc",
+        metavar="NAME",
+        default=None,
+        help="Cluster profile from hpc.json (default: its `default`; see docs/hpc.md).",
+    )(command)
+
+
+def image_folder(hpc: str | None):
+    """
+    The images' folder of a mode: this machine's (`$CHEMSAMPLER_HOME/sif`) for
+    None, else the `sif` folder of cluster profile `hpc`, reached over ssh.
+
+    Raises
+    ------
+    ValueError
+        If the profile is unknown or has no `sif`.
+    """
+    if hpc is None:
+        from .. import store
+        from ..hub.sif import ImageFolder
+
+        return ImageFolder(store.home() / "sif")
+    from ..hpc.profiles import load_profile
+    from ..hpc.slurm import Cluster, ClusterImages
+
+    profile = load_profile(hpc)
+    if profile.sif is None:
+        raise ValueError(
+            f"profile {hpc!r} has no 'sif': the folder of the models' images, on "
+            "the cluster (see docs/hpc.md)"
+        )
+    return ClusterImages(Cluster(profile), profile.sif)
+
+
+def where_images(hpc: str | None, images) -> str:
+    """'this machine (/path)' or "the cluster of profile 'x' (/path)"."""
+    if hpc is None:
+        return f"this machine ({images.where})"
+    return f"the cluster of profile {hpc!r} ({images.where})"
 
 
 def resolve_mode(hpc: str | None, local: bool) -> str | None:

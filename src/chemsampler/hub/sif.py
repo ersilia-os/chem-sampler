@@ -126,6 +126,17 @@ class ImageFolder:
         self.folder.mkdir(parents=True, exist_ok=True)
         _write_record(self.folder, name, record)
 
+    def listing(self) -> dict[str, dict]:
+        """Every image here with its record, by file name."""
+        if not self.folder.is_dir():
+            return {}
+        return self.records(sorted(p.name for p in self.folder.glob("*.sif")))
+
+    def delete(self, name: str) -> None:
+        """Delete an image and its record (a record first: a half delete is no image)."""
+        record_path(self.folder, name).unlink(missing_ok=True)
+        (self.folder / name).unlink(missing_ok=True)
+
 
 def find_images(versions: dict, images, hint: str) -> dict[str, dict]:
     """

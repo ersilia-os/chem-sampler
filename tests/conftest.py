@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from chemsampler import store
-from chemsampler.hub.envs import RDKIT_ENV, write_marker
 from chemsampler.project import Project, create_project
 
 #: One Hub model of each kind, no RDKit rows and no seed: what tests of other
@@ -97,22 +96,6 @@ def make_image(folder, model_id, version="v1", run_sh=ECHO_RUN_SH, tag=None):
     return record
 
 
-def make_rdkit_env(envs_dir):
-    """
-    A finished `rdkit` environment in `envs_dir`, as `fetch rdkit` leaves it.
-
-    Its `python` is the one running the tests, which has RDKit, so the RDKit
-    annotators really run in a process of their own, with this environment.
-    """
-    env = envs_dir / RDKIT_ENV
-    (env / "bin").mkdir(parents=True, exist_ok=True)
-    python = env / "bin" / "python"
-    python.write_text(f'#!/bin/bash\nexec {sys.executable} "$@"\n')
-    python.chmod(0o755)
-    write_marker(env, model=RDKIT_ENV)
-    return env
-
-
 @pytest.fixture(autouse=True)
 def store_root(tmp_path, monkeypatch):
     """
@@ -161,23 +144,5 @@ def fake_images(store_root):
         return {
             m: make_image(store_root / "sif", m, version, **kwargs) for m in model_ids
         }
-
-    return fetch
-
-
-@pytest.fixture
-def fake_fetch(store_root):
-    """
-    Make models look fetched into the test store the old way (a clone folder and
-    an environment), for `catalog`, `store` and `remove`, which still list them.
-    """
-
-    def fetch(*model_ids, complete=True):
-        for model_id in model_ids:
-            (store_root / "models" / model_id).mkdir(parents=True)
-            env = store_root / "envs" / model_id
-            env.mkdir(parents=True)
-            if complete:
-                write_marker(env, model=model_id)
 
     return fetch

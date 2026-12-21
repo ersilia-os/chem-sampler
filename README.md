@@ -139,10 +139,10 @@ and what a run leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
 | `chemsampler fetch` | Download the models' SIF images, on the cluster by default or `--local` (asks first). |
 | `chemsampler run` | Generate and score candidate molecules across rounds, saving the result. |
 | `chemsampler resume` | Continue a stopped run from the rounds it finished. |
-| `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation. |
-| `chemsampler catalog` | List the models on this machine; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
-| `chemsampler remove` | Delete models (clone and environment) from the store: `remove ID [ID ...]`, `remove rdkit`, or `--unused` for all the project does not name. Asks first; keeps clones with local work; never edits `input/*.csv`. |
-| `chemsampler store` | Show where models, environments and cluster profiles are kept, and how to move them. |
+| `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation; models run on this machine. |
+| `chemsampler catalog` | List the fetched images (on the cluster, or `--local`), marking those the project uses and naming those it lacks; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
+| `chemsampler remove` | Delete fetched images (on the cluster, or `--local`): `remove ID[@v1] ...`, or `--unused` for all the project does not name at its version. Asks first; never edits `input/*.csv`. |
+| `chemsampler store` | Show chemsampler's folder (this machine's images, the cluster profiles) and how to move it. |
 
 ```bash
 chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and fetch them
@@ -156,9 +156,9 @@ chemsampler resume                               # continue the latest run where
 chemsampler annotate --smiles "CCO"
 chemsampler annotate --source rdkit --model mw --smiles "CCO"   # one model, no project needed
 chemsampler annotate --source ersilia --model eos9ei3@v1 --smiles "CCO"
-chemsampler catalog                              # used / version / cloned / env ready, and why a model is not ready
+chemsampler catalog                              # the cluster's images: used, release, size
 chemsampler catalog --hub --role generators
-chemsampler remove eos9p57                       # clone + environment, after asking
+chemsampler remove eos9p57 --local               # this machine's image, after asking
 chemsampler remove --unused                      # everything input/*.csv does not name
 ```
 

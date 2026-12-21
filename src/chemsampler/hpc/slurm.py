@@ -358,3 +358,16 @@ class ClusterImages:
     def save(self, name: str, record: dict) -> None:
         text = json.dumps(record, indent=2) + "\n"
         self.cluster.write(f"{self.folder.rstrip('/')}/{name}.json", text)
+
+    def listing(self) -> dict[str, dict]:
+        """Every image there with its record, by file name."""
+        q = shlex.quote(self.folder)
+        names = self.cluster.shell(
+            f"cd {q} 2>/dev/null && ls -1 | grep '[.]sif$' || true\n"
+        )
+        return self.records(sorted(names.split()))
+
+    def delete(self, name: str) -> None:
+        """Delete an image and its record (a record first: a half delete is no image)."""
+        path = shlex.quote(f"{self.folder.rstrip('/')}/{name}")
+        self.cluster.call(f"rm -f {path}.json && rm -f {path}")

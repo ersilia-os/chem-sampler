@@ -92,7 +92,7 @@ class Profile:
 
 
 def profiles_path() -> Path:
-    """The file with the profiles, in chemsampler's folder beside the store."""
+    """The file with the profiles, in chemsampler's folder."""
     return store.home() / HPC_FILE
 
 

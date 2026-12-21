@@ -233,7 +233,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    - `--n-rounds` (default 5)
    - `--tolerance` (default 0.0)
    - Where the models run: by default as Slurm jobs on the profile `hpc.json`
-     (in the store) names as `default`; `--hpc NAME` picks another; `--local`
+     (in chemsampler's folder) names as `default`; `--hpc NAME` picks another; `--local`
      runs them on this machine, which is slow and only for small tests (see
      `docs/hpc.md`). Without an `hpc.json` the run stops: write one from
      `docs/hpc.example.json`, or pass `--local`. chemsampler stays on this

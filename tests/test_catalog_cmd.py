@@ -1,3 +1,4 @@
+import json
 import re
 
 import pytest
@@ -7,6 +8,8 @@ from chemsampler import config
 from chemsampler.cli import cli
 from chemsampler.hub import catalog
 from chemsampler.hub.catalog import CatalogEntry, write_catalog
+
+from .conftest import make_image, make_project
 
 ENTRIES = [
     CatalogEntry("generators", "eos9p57", "CReM Growth", "Sampling", "Generation"),
@@ -20,7 +23,7 @@ ENTRIES = [
     CatalogEntry("annotators", "eos4zfy", "MAIP", "Annotation", ""),
 ]
 
-from .conftest import make_project
+HEADER = ["role", "model", "version", "used", "release", "size", "fetched", "title"]
 
 
 @pytest.fixture(autouse=True)
@@ -33,209 +36,169 @@ def hub_catalog(tmp_path, monkeypatch):
     return path
 
 
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    """A project whose inputs use eos9taz, eos8nyg and eos4zfy, all v1."""
+    make_project(tmp_path / "proj")
+    monkeypatch.chdir(tmp_path / "proj")
+    return tmp_path / "proj"
+
+
 def _catalog(*args):
     return CliRunner().invoke(cli, ["catalog", *args])
 
 
 def _cells(output, model):
     """The table row of `model` as {column: cell}; cells are separated by 2+ spaces."""
-    header = ["role", "model", "used", "version", "cloned", "env ready", "title"]
     for line in output.splitlines():
         parts = re.split(r"\s{2,}", line.strip())
         if len(parts) > 1 and parts[1] == model and parts[0] != "role":
-            return dict(zip(header, parts))
+            return dict(zip(HEADER, parts))
     raise AssertionError(f"no row for {model} in:\n{output}")
 
 
-# --- what this machine has -------------------------------------------------------------
+# --- what has been fetched ---------------------------------------------------------------
 
 
 def test_the_local_listing_says_where_it_looked_and_what_it_found(
-    tmp_path, store_root, fake_fetch
+    store_root, fake_images
 ):
-    fake_fetch("eos9p57", "eos8nyg", "eos4zfy")
+    fake_images("eos9p57", "eos8nyg", "eos4zfy")
 
-    result = _catalog()
+    result = _catalog("--local")
 
     assert result.exit_code == 0, result.output
-    assert f"Models in {store_root / 'models'}" in result.output
-    assert f"environments in {store_root / 'envs'}" in result.output
-    lines = result.output.splitlines()
+    assert f"Images on this machine ({store_root / 'sif'})" in result.output
     assert _cells(result.output, "eos9p57") == {
         "role": "generators",
         "model": "eos9p57",
+        "version": "v1",
         "used": "no",
-        "version": "-",
-        "cloned": "yes",
-        "env ready": "yes",
+        "release": "v1.0.0",
+        "size": "0.00 GB",
+        "fetched": "2026-12-21",
         "title": "CReM Growth",
     }
-    assert any("similarity" in line and "eos8nyg" in line for line in lines)
-    assert any(
-        "annotators" in line and "eos4zfy" in line and "MAIP" in line for line in lines
-    )
+    assert "3 image(s)" in result.output
 
 
-def test_an_unfinished_environment_is_visible(store_root, fake_fetch):
-    fake_fetch("eos9taz", complete=False)
+def test_a_project_marks_what_it_uses_and_names_what_is_missing(project, fake_images):
+    fake_images("eos9taz", "eos9p57")
+    fake_images("eos8nyg", version="v2")  # the project asks for v1
 
-    result = _catalog()
-
-    assert _cells(result.output, "eos9taz")["env ready"] == "unfinished"
-
-
-def test_an_empty_store_says_how_to_fill_it(store_root):
-    result = _catalog()
+    result = _catalog("--local")
 
     assert result.exit_code == 0, result.output
-    assert "No models here yet" in result.output
-    assert "chemsampler fetch" in result.output
-    assert not store_root.exists()  # looking never creates the store
+    assert _cells(result.output, "eos9taz")["used"] == "yes"
+    assert _cells(result.output, "eos9p57")["used"] == "no"
+    assert _cells(result.output, "eos8nyg")["used"] == "no"
+    assert "not fetched there: eos8nyg v1, eos4zfy v1" in result.output
+    assert "Run `chemsampler fetch --local`" in result.output
 
 
-def test_a_project_marks_the_models_it_needs(
-    tmp_path, store_root, monkeypatch, fake_fetch
-):
-    make_project(tmp_path / "proj")
-    # the project's template wants eos9taz, eos8nyg and eos4zfy; eos9p57 is spare
-    fake_fetch("eos9taz", "eos9p57", "eos8nyg", "eos4zfy")
-    monkeypatch.chdir(tmp_path / "proj")
+def test_the_role_filter_applies_to_the_listing(store_root, fake_images):
+    fake_images("eos9taz", "eos8nyg", "eos4zfy")
 
-    result = _catalog()
-
-    used = {
-        model
-        for model in ("eos9taz", "eos9p57", "eos8nyg", "eos4zfy")
-        if _cells(result.output, model)["used"] == "yes"
-    }
-    assert used == {"eos9taz", "eos8nyg", "eos4zfy"}
-    assert _cells(result.output, "eos9taz")["version"] == "v1"
-    assert _cells(result.output, "eos9p57")["version"] == "-"
-
-
-def test_models_a_project_needs_but_has_not_fetched_are_called_out(
-    tmp_path, store_root, monkeypatch, fake_fetch
-):
-    make_project(tmp_path / "proj")
-    fake_fetch("eos9taz")  # eos8nyg and eos4zfy are missing
-    monkeypatch.chdir(tmp_path / "proj")
-
-    result = _catalog()
-
-    cells = _cells(result.output, "eos8nyg")
-    assert (cells["used"], cells["cloned"], cells["env ready"]) == ("yes", "no", "no")
-    assert "2 model(s) this project uses are not ready" in result.output
-    assert "eos8nyg: not cloned" in result.output
-    assert "chemsampler fetch" in result.output
-
-
-def test_a_cloned_model_whose_environment_failed_counts_as_not_ready(
-    tmp_path, store_root, monkeypatch, fake_fetch
-):
-    make_project(tmp_path / "proj")
-    fake_fetch("eos9taz", "eos8nyg")
-    fake_fetch("eos4zfy", complete=False)
-    monkeypatch.chdir(tmp_path / "proj")
-
-    result = _catalog()
-
-    assert "1 model(s) this project uses are not ready" in result.output
-    assert "eos4zfy: environment unfinished" in result.output
-
-
-def test_unreadable_project_inputs_are_explained_not_fatal(
-    tmp_path, store_root, monkeypatch, fake_fetch
-):
-    root = tmp_path / "proj"
-    make_project(root)
-    (root / "input" / "annotators.csv").unlink()
-    fake_fetch("eos9taz")
-    monkeypatch.chdir(root)
-
-    result = _catalog()
-
-    assert result.exit_code == 0, result.output
-    assert "this project's inputs could not be read" in result.output
-    assert any("eos9taz" in line for line in result.output.splitlines())
-
-
-def test_outside_a_project_there_is_nothing_to_warn_about(
-    tmp_path, store_root, monkeypatch, fake_fetch
-):
-    fake_fetch("eos9taz")
-    monkeypatch.chdir(tmp_path)
-
-    result = _catalog()
-
-    assert "could not be read" not in result.output and "needed" not in result.output
-
-
-def test_the_role_filter_applies_to_the_local_listing(store_root, fake_fetch):
-    fake_fetch("eos9taz", "eos8nyg", "eos4zfy")
-
-    result = _catalog("--role", "similarity")
+    result = _catalog("--local", "--role", "similarity")
 
     assert "eos8nyg" in result.output
     assert "eos9taz" not in result.output and "eos4zfy" not in result.output
 
 
-def test_a_broken_catalog_does_not_stop_the_local_listing(
-    store_root, hub_catalog, fake_fetch
-):
-    fake_fetch("eos9taz")
-    hub_catalog.write_text("garbage")
+def test_an_empty_folder_says_how_to_fill_it(store_root):
+    result = _catalog("--local")
+
+    assert result.exit_code == 0
+    assert "No images here yet" in result.output
+
+
+def test_half_fetched_images_are_not_listed(store_root, fake_images):
+    fake_images("eos9taz")
+    (store_root / "sif" / "eos9taz_v1.sif.json").unlink()  # the image, no record
+
+    result = _catalog("--local")
+
+    assert "No images here yet" in result.output
+
+
+def test_a_cluster_s_images_are_read_from_its_profile(tmp_path, store_root):
+    # no `ssh`: the same commands run here, on a folder standing in for the cluster's
+    there = tmp_path / "cluster-sif"
+    make_image(there, "eos4zfy")
+    store_root.mkdir(parents=True, exist_ok=True)
+    (store_root / "hpc.json").write_text(json.dumps({"lab": {"sif": str(there)}}))
 
     result = _catalog()
 
     assert result.exit_code == 0, result.output
-    assert "chemsampler catalog --update" in result.output  # how to repair it
-    assert any(
-        "eos9taz" in line and "unknown" in line for line in result.output.splitlines()
-    )
+    assert f"Images on the cluster of profile 'lab' ({there})" in result.output
+    assert _cells(result.output, "eos4zfy")["role"] == "annotators"
+
+
+def test_a_profile_without_sif_is_explained(store_root):
+    store_root.mkdir(parents=True, exist_ok=True)
+    (store_root / "hpc.json").write_text(json.dumps({"lab": {}}))
+
+    result = _catalog()
+
+    assert result.exit_code == 1 and "profile 'lab' has no 'sif'" in result.output
+
+
+def test_a_listing_prints_only_the_listing(project, monkeypatch, caplog, fake_images):
+    # the real model check, which is what logs "Checking models against the catalog"
+    monkeypatch.setattr(config, "validate_models", catalog.validate_models)
+    fake_images("eos9taz", "eos8nyg", "eos4zfy")
+
+    with caplog.at_level("INFO"):
+        result = _catalog("--local")
+
+    assert result.exit_code == 0, result.output
+    assert any("eos9taz" in line for line in result.output.splitlines())  # it did look
+    assert not [r for r in caplog.records if r.levelname == "INFO"]
+    assert "Checking models against the catalog" not in result.output
 
 
 # --- what the Hub offers ---------------------------------------------------------------
 
 
-def test_the_hub_view_counts_each_kind_and_what_is_on_this_machine(
-    store_root, fake_fetch
-):
-    fake_fetch("eos9taz", "eos8nyg")
+def test_the_hub_view_counts_each_kind_and_what_is_fetched(store_root, fake_images):
+    fake_images("eos9taz", "eos8nyg")
 
-    result = _catalog("--hub")
+    result = _catalog("--hub", "--local")
 
     assert result.exit_code == 0, result.output
     assert "catalog built" in result.output and "ersilia 0.1.62" in result.output
     assert any(
-        line.split()[:3] == ["generators", "2", "models,"]
-        and "1 on this machine" in line
-        for line in result.output.splitlines()
-    )
-    assert any(
-        "similarity" in line and "2 models" in line
+        line.split()[:3] == ["generators", "2", "models,"] and "1 fetched" in line
         for line in result.output.splitlines()
     )
     assert "--role" in result.output  # how to see the list
 
 
-def test_the_hub_view_lists_one_kind_and_marks_it(store_root, fake_fetch):
-    fake_fetch("eos8nyg")
+def test_the_hub_view_lists_one_kind_and_marks_it(store_root, fake_images):
+    fake_images("eos8nyg")
 
-    result = _catalog("--hub", "--role", "similarity")
+    result = _catalog("--hub", "--local", "--role", "similarity")
 
     lines = result.output.splitlines()
-    assert any("eos8nyg" in line and "on this machine" in line for line in lines)
+    assert any("eos8nyg" in line and "[fetched]" in line for line in lines)
     assert any(
         "eos2a9n" in line and "not supported by chemsampler" in line for line in lines
     )
-    assert not any("eos8nyg" in line and "not supported" in line for line in lines)
     assert "2 similarity." in result.output
+
+
+def test_the_hub_view_needs_no_profile(store_root):
+    result = _catalog("--hub")  # no hpc.json: nothing is marked, nothing fails
+
+    assert result.exit_code == 0, result.output
+    assert "0 fetched" in result.output
 
 
 def test_the_hub_view_needs_a_readable_catalog(hub_catalog):
     hub_catalog.write_text("garbage")
 
-    result = _catalog("--hub")
+    result = _catalog("--hub", "--local")
 
     assert result.exit_code == 1
 
@@ -251,11 +214,13 @@ def test_update_does_not_combine_with_listing_options(flags):
     assert "cannot be combined" in result.output
 
 
-def test_update_never_reads_the_store(store_root, monkeypatch):
-    def fail(*args, **kwargs):
-        raise AssertionError("refreshing the catalog must not look at the store")
+def test_update_never_reads_the_images(store_root, monkeypatch):
+    from chemsampler.cli import options
 
-    monkeypatch.setattr(config, "locate_models", fail)
+    def fail(*args, **kwargs):
+        raise AssertionError("refreshing the catalog must not look at the images")
+
+    monkeypatch.setattr(options, "image_folder", fail)
     monkeypatch.setattr(
         catalog,
         "update_catalog",
@@ -271,52 +236,3 @@ def test_update_never_reads_the_store(store_root, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "Catalog is up to date" in result.output
-
-
-def test_a_listing_prints_only_the_listing(
-    tmp_path, store_root, monkeypatch, caplog, fake_fetch
-):
-    # the real model check, which is what logs "Checking models against the catalog"
-    monkeypatch.setattr(config, "validate_models", catalog.validate_models)
-    make_project(tmp_path / "proj")
-    fake_fetch("eos9taz", "eos8nyg", "eos4zfy")
-    monkeypatch.chdir(tmp_path / "proj")
-
-    with caplog.at_level("INFO"):
-        result = _catalog()
-
-    assert result.exit_code == 0, result.output
-    assert any("eos9taz" in line for line in result.output.splitlines())  # it did look
-    assert not [r for r in caplog.records if r.levelname == "INFO"]
-    assert "Checking models against the catalog" not in result.output
-
-
-def test_a_project_with_an_rdkit_annotator_shows_the_rdkit_environment(
-    tmp_path, store_root, monkeypatch, fake_fetch
-):
-    make_project(tmp_path / "proj")
-    (tmp_path / "proj" / "input" / "annotators.csv").write_text(
-        "source,model,version,cutoff,direction,priority\nrdkit,qed,,0,higher,primary\n"
-    )
-    fake_fetch("eos9taz", "eos8nyg")
-    monkeypatch.chdir(tmp_path / "proj")
-
-    missing = _catalog()
-    fake_fetch("rdkit")
-    ready = _catalog()
-
-    assert _cells(missing.output, "rdkit")["env ready"] == "no"
-    assert _cells(missing.output, "rdkit")["used"] == "yes"
-    assert "rdkit: environment missing" in missing.output
-    assert _cells(ready.output, "rdkit")["env ready"] == "yes"
-    assert "rdkit: environment" not in ready.output
-
-
-def test_a_project_without_rdkit_annotators_does_not_mention_it(
-    tmp_path, store_root, monkeypatch, fake_fetch
-):
-    make_project(tmp_path / "proj")  # these inputs annotate with eos4zfy only
-    fake_fetch("eos9taz", "eos8nyg", "eos4zfy")
-    monkeypatch.chdir(tmp_path / "proj")
-
-    assert "mw, qed, tanimoto" not in _catalog().output

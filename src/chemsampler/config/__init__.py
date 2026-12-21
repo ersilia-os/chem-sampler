@@ -6,7 +6,6 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import store
 from ..hub.catalog import validate_models
 from ..models.annotator import RDKIT_ANNOTATORS
 from ..models.generator import GeneratorPool, HubGenerator
@@ -656,23 +655,6 @@ def _load(names, config, path_to_models, files) -> dict:
     if similarity is not None:
         loaded["similarity"] = [HubSimilarity(i, versions[i]) for i in similarity]
     return loaded
-
-
-def locate_models(config: str | None = None) -> tuple[Path, Path]:
-    """
-    The store's clone and environment folders, which `catalog` still lists.
-
-    Kept until `catalog`, `store` and `remove` work on images; models no longer
-    run from them.
-    """
-    shared = store.resolve()
-    return shared.models, shared.envs
-
-
-def store_folders(config: str | None = None) -> tuple[Path, Path, Path]:
-    """The store's clones, environments and logs: what `remove` still deletes."""
-    shared = store.resolve()
-    return shared.models, shared.envs, shared.logs
 
 
 def plan_fetch(
