@@ -31,7 +31,7 @@ a **store** that every project on the machine shares.
 ```bash
 chemsampler init -p my-run && cd my-run   # a project: input/ and runs/, with template inputs
 $EDITOR input/*.csv                       # the models, the annotators' cutoffs and the seeds
-chemsampler fetch                         # every model the inputs name, and the rdkit env
+chemsampler fetch                         # the images of every model the inputs name
 chemsampler run                           # one round after another, while it improves
 ```
 
@@ -76,30 +76,24 @@ project later, edit its `chemsampler.json`. Two cautions: **never move or rename
 for environments, since model start-up was several times slower on a shared
 filesystem in our tests (a cluster run needs them on the shared one, see below).
 
-Every model is used at a **version**, given next to it in `input/*.csv`: a
-release tag of its GitHub repository (e.g. `v1.0.0`), or `live`, the latest
-commit of its main branch (which need not be a release). `chemsampler fetch ID [ID ...]`
-(spaces or commas; `ID` is `live`, `ID@TAG` a given release) tells
-generators, similarity models and annotators apart by itself, and needs at least
-one annotator and one generator or similarity model. It sets
+Every model is used at a **major version** (`v1`), given next to it in
+`input/*.csv` and required everywhere: models run from Ersilia's SIF images, one
+per model and major version (`models-sif` in S3). `chemsampler fetch ID@v1 [ID@v1
+...]` (spaces or commas) tells generators, similarity models and annotators apart
+by itself, and needs at least one generator or similarity model. It sets
 `input/generators.csv` and `input/similarity.csv` to the ids and their versions,
 asking before it changes them (`-f`: without asking); `annotators.csv` stays
 yours (its versions are the ones fetched), and fetch says where it disagrees with
-the ids. Without ids, it lists everything `input/*.csv` names, the `rdkit`
-environment included, and fetches it once you agree (`-f`: without asking).
-Either way it is safe to repeat, and leaves every model at its version:
+the ids. Without ids, it lists every model `input/*.csv` names and fetches them
+once you agree. Either way it is safe to repeat:
 
-- A missing clone is cloned and checked out at its release; an existing one is
-  switched to it (`live`: to its main branch, then pulled). A clone with local changes or local commits is never touched,
-  and `run` refuses a clone that is not at the version its row names. Checkpoints
-  come from S3 as they are now: they are not versioned.
-- An environment is built when missing, and rebuilt (after switching, so against
-  that release's recipe) when a pinned package differs from its recipe (`install.yml`, or the
-  Dockerfile for older models), e.g. `torch: installed 2.8.0, recipe 2.9.1`.
-  Recipe lines that pin nothing (an unpinned package, a GitHub install, a shell
-  line) cannot be compared and count as matching; `fetch` says how many. Don't
-  fetch while a run uses the same models.
-- An environment left half-built by an interrupted run is removed and rebuilt.
+- By default the images are downloaded on the cluster, one job per image, into
+  the profile's `sif` folder; with `--local`, into `$CHEMSAMPLER_HOME/sif` here.
+- Beside each image, `<image>.json` records what was downloaded (S3's ETag, size,
+  sha256) and what is inside (the exact release, e.g. `v1.1.0`; the model's folder
+  in the image; whether its output is Fixed or Variable).
+- An image already there is not downloaded again. If `models-sif` has rebuilt it
+  since, fetch says so; `-f` replaces it. A run that uses the old one keeps it.
 - The RDKit annotators (`mw`, `qed`, `tanimoto`) need nothing to fetch: they are
   computed by chemsampler itself, with the RDKit it pins, on the machine that
   drives the run (a cluster run too).
@@ -151,7 +145,7 @@ leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
 | Command | Description |
 |---|---|
 | `chemsampler init` | Create a project for one analysis's inputs and results. |
-| `chemsampler fetch` | Clone the models at their version, download their checkpoints and build their conda environments, in the store (asks first); `fetch rdkit` builds the RDKit annotators' one. |
+| `chemsampler fetch` | Download the models' SIF images, on the cluster by default or `--local` (asks first). |
 | `chemsampler run` | Generate and score candidate molecules across rounds, saving the result. |
 | `chemsampler resume` | Continue a stopped run from the rounds it finished. |
 | `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation. |
@@ -160,8 +154,8 @@ leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
 | `chemsampler store` | Show where models, environments and cluster profiles are kept, and how to move them. |
 
 ```bash
-chemsampler fetch eos9p57,eos8nyg rdkit -f      # set the project's samplers (live) and fetch them
-chemsampler fetch eos9p57@v1.0.0 eos8nyg rdkit   # a given release of eos9p57
+chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and fetch them
+chemsampler fetch --local                        # what input/*.csv lists, into this machine
 chemsampler fetch                                # everything input/*.csv lists, after asking
 chemsampler run -p my-run                        # from outside the project, on the default cluster
 chemsampler run --seed-smiles "CCO"              # one seed instead of input/smiles.csv

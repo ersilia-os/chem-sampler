@@ -253,7 +253,7 @@ def load_annotator(
 
     An Ersilia model gets the same checks as in `load_annotators` (repositories
     folder, catalog label, model folder and environment); an rdkit one needs
-    the `rdkit` environment (`chemsampler fetch rdkit`).
+    nothing: chemsampler computes it itself.
 
     Parameters
     ----------
@@ -811,9 +811,8 @@ def plan_fetch(
     appear in several inputs are listed once.
 
     The clones go to the model repositories folder and the environments to the
-    envs folder: the flags, the config, or else the machine's store. The
-    `rdkit` environment is not in the plan: `chemsampler fetch rdkit` asks for
-    it. Logs go in
+    envs folder: the flags, the config, or else the machine's store. The RDKit
+    annotators need nothing fetched. Logs go in
     the store's `logs` folder, or in a `logs` folder beside the clones when the
     user named the folder for them.
 
@@ -844,15 +843,6 @@ def plan_fetch(
         rdkit_annotators=tuple(row.model for row in rows if row.source == "rdkit"),
         versions=versions,
     )
-
-
-def plan_rdkit(config: str | None = None) -> FetchPlan:
-    """
-    A plan that builds only the `rdkit` environment (`chemsampler fetch rdkit`),
-    in the folders `plan_fetch` would use; the inputs are not read.
-    """
-    loc = _locations(config, None, None, None)
-    return FetchPlan(model_ids=(), **_fetch_folders(loc), rdkit=True)
 
 
 def _fetch_folders(loc: _Locations) -> dict:

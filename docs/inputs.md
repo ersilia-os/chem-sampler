@@ -3,10 +3,10 @@
 Annotators are required, and so is at least one of similarity and generators.
 They are three CSV files in the project's `input/` folder, and a fourth for the
 seeds; `chemsampler init` writes a template of all four (one similarity model,
-one generator, a Hub annotator with RDKit guard-rails, all `live`, and
-ibuprofen as the seed). `chemsampler fetch ID [ID ...]` sets `similarity.csv` and
-`generators.csv` to the ids it is given, `live` or at the release of `ID@TAG` (a
-role with none has its file removed); `annotators.csv` is always yours to write.
+one generator, a Hub annotator with RDKit guard-rails, all at `v1`, and
+ibuprofen as the seed). `chemsampler fetch ID@v1 [ID@v1 ...]` sets
+`similarity.csv` and `generators.csv` to the ids it is given (a role with none
+has its file removed); `annotators.csv` is always yours to write.
 
 | Input | CSV in `input/` |
 |---|---|
@@ -15,18 +15,15 @@ role with none has its file removed); `annotators.csv` is always yours to write.
 | annotators | `annotators.csv`, header `source,model,version,cutoff,direction,priority` (+ `column`) |
 | seeds | `smiles.csv`, header `smiles`, one SMILES per row |
 
-`version` is a release tag of the model's GitHub repository, e.g. `v1.0.0` (its
-releases are at `https://github.com/ersilia-os/<model>/releases`), or `live`: the
-latest commit of its main branch, which need not be a release. A Hub model needs
-one: an empty cell is an error that says where to find it. An
-`rdkit` annotator has none (leave the cell empty). A model listed in two files
-must have the same version in both. `fetch` checks each clone out at its
-version (`live`: its main branch, pulled), and `run` refuses a clone at another
-one (for `live`, one that is not on its main branch; only `fetch` can tell
-whether it is the latest commit). The old one-column headers
+`version` is the model's major version, e.g. `v1`: models run from Ersilia's
+SIF images, one per model and major version, and the exact release inside
+(e.g. `v1.1.0`) is recorded when the image is fetched. A Hub model needs one: an
+empty cell, `live` or a full tag such as `v1.0.0` is an error. An `rdkit`
+annotator has none (leave the cell empty). A model listed in two files must have
+the same version in both. The old one-column headers
 (`similarity`, `generators`) and an `annotators.csv` without `version` are
 refused. In a config file the lists are objects:
-`"generators": [{"model": "eos9p57", "version": "v1.0.0"}]`, and an annotator
+`"generators": [{"model": "eos9p57", "version": "v1"}]`, and an annotator
 object takes a `version` key.
 
 `run` needs a seed: the molecules in `smiles.csv`, or the one SMILES of

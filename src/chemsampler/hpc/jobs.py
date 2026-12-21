@@ -97,6 +97,21 @@ def write_model_job(job: Job, model, smiles_list: list[str], where=str) -> None:
     _finish_script(job, script)
 
 
+def write_script_job(job: Job, body: str, where=str) -> None:
+    """
+    The `job.sh` of a job that runs a shell script of chemsampler's own (an
+    image download): `body` writes `output.partial.csv`. Nothing is put on PATH.
+    """
+    job.folder.mkdir(parents=True, exist_ok=True)
+    script = (
+        f"#!/bin/bash\n# Written by chemsampler: {job.model_id}.\n"
+        "set -uo pipefail\n"
+        f"cd {shlex.quote(where(job.folder))}\n"
+        "rm -f output.csv output.partial.csv\n"
+    )
+    _finish_script(job, script + body)
+
+
 def _write_input(job: Job, smiles_list: list[str]) -> None:
     job.folder.mkdir(parents=True, exist_ok=True)
     # the same input file a local run writes for run.sh

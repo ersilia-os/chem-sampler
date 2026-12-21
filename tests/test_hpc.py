@@ -661,6 +661,45 @@ def test_an_unknown_profile_says_which_ones_exist(project, cluster):
     assert "has no profile 'nope'; it has: test" in result.output
 
 
+def test_fetch_on_the_cluster_downloads_each_image_as_a_job(
+    project, cluster, store_root, tmp_path, monkeypatch
+):
+    from chemsampler.hub import sif
+
+    there = tmp_path / "cluster-sif"
+    profiles = {"test": {**PROFILES["test"], "sif": str(there)}}
+    (store_root / "hpc.json").write_text(json.dumps(profiles))
+    monkeypatch.setattr(sif, "remote", lambda name: sif.Remote(etag="e1", size=3))
+
+    def script(model_id, name, folder, size):  # a "download" a fake node can run
+        return (
+            f"printf abc > {folder}/{name}\n"
+            "printf 'sha256,size,docker,framework,consistency\\n"
+            f"s,3,ersiliaos/{model_id}:v1.2.0,/opt/{model_id},Variable\\n'"
+            " > output.partial.csv\n"
+        )
+
+    monkeypatch.setattr(sif, "download_script", script)
+    fetch = ["fetch", "-p", str(project), "eos9taz@v1", "-f"]
+
+    first = CliRunner().invoke(cli, fetch)
+    again = CliRunner().invoke(cli, fetch)
+
+    assert first.exit_code == 0, first.output
+    assert "eos9taz v1: downloaded (v1.2.0)" in first.output
+    assert len(cluster.argvs) == 1  # one job per image; none the second time
+    record = json.loads((there / "eos9taz_v1.sif.json").read_text())
+    assert record["etag"] == "e1" and record["framework"] == "/opt/eos9taz"
+    assert again.exit_code == 0 and "eos9taz v1: present (v1.2.0)" in again.output
+
+
+def test_fetch_on_the_cluster_needs_a_sif_folder(project, cluster):
+    result = CliRunner().invoke(cli, ["fetch", "-p", str(project), "eos9taz@v1", "-f"])
+
+    assert result.exit_code == 1
+    assert "profile 'test' has no 'sif'" in result.output and cluster.argvs == []
+
+
 # --- profiles ----------------------------------------------------------------------------
 
 

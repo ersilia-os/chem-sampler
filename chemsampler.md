@@ -216,16 +216,15 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    message; relay it and let the user decide. If the user says a model should be
    there, suggest `chemsampler catalog --update`, which refreshes the catalog from the Hub.
    Similarity and generators are each optional, but at least one is needed.
-   `chemsampler fetch <ids>` (the samplers and the Hub annotators, plus `rdkit`
-   if `mw`, `qed` or `tanimoto` is used; `ID` follows the model's main branch,
-   `live`, and `ID@TAG` pins a release) writes `generators.csv` and
-   `similarity.csv` as `model,version`
-   and fetches them; it asks before it replaces those lists (`-f` does not ask),
-   and leaves `annotators.csv` to be written from step 1 — with each Hub
-   annotator's `version` (a release tag or `live`; empty for rdkit rows). Plain
-   `chemsampler fetch` fetches everything the CSVs list, the `rdkit`
-   environment included, after asking. Every model runs at the version its row
-   names; `run` refuses a clone at another one.
+   `chemsampler fetch <ID@v1 ...>` (the samplers and the Hub annotators, each
+   with its major version, always required; `mw`, `qed` and `tanimoto` need
+   nothing) writes `generators.csv` and `similarity.csv` as `model,version` and
+   downloads the models' SIF images (on the cluster by default, `--local` here);
+   it asks before it replaces those lists (`-f` does not ask), and leaves
+   `annotators.csv` to be written from step 1, with each Hub annotator's
+   `version` (`v1`; empty for rdkit rows). Plain `chemsampler fetch` fetches
+   everything the CSVs list, after asking. An image `models-sif` has rebuilt
+   since is reported, and replaced only with `-f`.
 
 8. **Remaining knobs.** Don't interrogate the user about each one, but don't
    apply any silently either: state the value that will be used, so it is

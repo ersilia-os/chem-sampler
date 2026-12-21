@@ -28,11 +28,11 @@ STORE_KEYS = ("path_to_model_repositories", "path_to_envs")
 #: with RDKit guard-rails (each model following its main branch), and ibuprofen
 #: as the seed (PubChem CID 3672, InChIKey HEFNNWSXXWATRW-UHFFFAOYSA-N).
 TEMPLATES = {
-    "similarity.csv": "model,version\neos1bgt,live\n",
-    "generators.csv": "model,version\neos9p57,live\n",
+    "similarity.csv": "model,version\neos1bgt,v1\n",
+    "generators.csv": "model,version\neos9p57,v1\n",
     "annotators.csv": (
         "source,model,version,cutoff,direction,priority\n"
-        "ersilia,eos9ei3,live,1,lower,primary\n"
+        "ersilia,eos9ei3,v1,1,lower,primary\n"
         "rdkit,mw,,200-600,range,guard-rail\n"
         "rdkit,qed,,0.5,higher,guard-rail\n"
         "rdkit,tanimoto,,0.4,higher,guard-rail\n"

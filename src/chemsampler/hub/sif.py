@@ -1,0 +1,295 @@
+"""SIF images of Hub models: where they come from, what they hold, how they are fetched.
+
+Ersilia publishes one Singularity image per model and major version in the S3
+bucket `models-sif` (`<id>_v<major>.sif`), readable without credentials. An
+image is rebuilt in place when its model changes, so its name alone does not say
+what it holds: each image is kept with a record beside it (`<image>.json`) of
+what was downloaded (S3's ETag, size, sha256) and what is inside (the exact
+release tag, the model's folder in the image, whether its output varies).
+
+An image counts as fetched only when both the image and its record are there.
+Downloads go to a temporary name and are renamed when complete, so a job that
+still reads an older image keeps it open and is not disturbed.
+"""
+
+import datetime
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+
+#: Where the images are published.
+BUCKET_URL = "https://models-sif.s3.amazonaws.com"
+
+#: A major version, the only kind an image exists for.
+_MAJOR = re.compile(r"v[1-9][0-9]*")
+
+#: What a download script writes as its result (one row), or `error` alone.
+FACTS = ("sha256", "size", "docker", "framework", "consistency")
+
+
+@dataclass(frozen=True)
+class Remote:
+    """What S3 says about an image before it is downloaded."""
+
+    etag: str
+    size: int
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """What fetching one image did: `present`, `downloaded`, `stale` or `failed`."""
+
+    model_id: str
+    version: str
+    status: str
+    detail: str = ""
+
+
+def check_version(model_id: str, version: str | None) -> str:
+    """
+    The version, if it is a major version (`v1`).
+
+    Raises
+    ------
+    ValueError
+        Otherwise: images exist per major version only.
+    """
+    if version is None or not _MAJOR.fullmatch(version):
+        raise ValueError(
+            f"{model_id}: give its major version, e.g. {model_id}@v1 (got "
+            f"{version!r}); models run from SIF images, one per major version"
+        )
+    return version
+
+
+def image_name(model_id: str, version: str) -> str:
+    """`eos9p57`, `v1` -> `eos9p57_v1.sif`, as in the bucket."""
+    return f"{model_id}_{version}.sif"
+
+
+def image_url(name: str) -> str:
+    """Where an image is downloaded from."""
+    return f"{BUCKET_URL}/{name}"
+
+
+def record_path(folder, name: str) -> Path:
+    """The record kept beside an image."""
+    return Path(folder) / f"{name}.json"
+
+
+def read_record(folder, name: str) -> dict | None:
+    """The image's record, or None unless both the image and its record are there."""
+    folder = Path(folder)
+    if not (folder / name).is_file():
+        return None
+    try:
+        return json.loads(record_path(folder, name).read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+
+
+def remote(name: str, timeout: float = 30) -> Remote | None:
+    """
+    The image's ETag and size in the bucket, or None if it has no such image.
+
+    Without permission to list the bucket, S3 answers 403 (not 404) for a
+    missing key, so both mean "no image".
+
+    Raises
+    ------
+    RuntimeError
+        If the bucket cannot be reached.
+    """
+    request = urllib.request.Request(image_url(name), method="HEAD")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            etag = response.headers.get("ETag", "").strip('"')
+            return Remote(etag=etag, size=int(response.headers["Content-Length"]))
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 404):
+            return None
+        raise RuntimeError(f"{image_url(name)}: HTTP {e.code}") from e
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RuntimeError(f"cannot reach {BUCKET_URL}: {e}") from e
+
+
+def download_script(model_id: str, name: str, folder: str, size: int) -> str:
+    """
+    The body of the shell script that downloads one image into `folder` (as the
+    machine that runs it sees it) and writes what it found to
+    `output.partial.csv`. It never fails as a process: a problem is written as
+    the result's `error`, so one image cannot stop the others.
+    """
+    q = shlex.quote
+    image = f"{folder.rstrip('/')}/{name}"
+    partial = image[: -len(".sif")] + ".partial.sif"
+    # the model's folder in the image and its Output Consistency, read inside it
+    inspect = (
+        "import glob, json, sys\n"
+        "found = glob.glob('/opt/ersilia/bundles/%s/*/model/framework' % sys.argv[1])\n"
+        "if len(found) != 1:\n"
+        "    sys.exit('expected one model folder in the image, found %d' % len(found))\n"
+        "info = found[0][: -len('/model/framework')] + '/information.json'\n"
+        "card = json.load(open(info)).get('card', {})\n"
+        "print(found[0] + ',' + str(card.get('Output Consistency', '')))\n"
+    )
+    return f"""\
+fail() {{ rm -f {q(partial)}; printf 'error\\n"%s"\\n' "$1" > output.partial.csv; mv output.partial.csv output.csv; exit 0; }}
+command -v singularity >/dev/null || fail "singularity is not installed here"
+mkdir -p {q(folder)} || fail "cannot create {folder}"
+curl -fsS --retry 3 --retry-delay 5 -o {q(partial)} {q(image_url(name))} \\
+  || fail "download of {image_url(name)} failed"
+size=$(stat -c %s {q(partial)})
+[ "$size" = {size} ] || fail "downloaded $size bytes, expected {size}"
+sha=$(sha256sum {q(partial)} | cut -d' ' -f1) || fail "sha256sum failed"
+docker=$(singularity inspect --labels {q(partial)} | sed -n 's/^.*deffile.from: *//p' | head -n 1)
+info=$(singularity exec --cleanenv {q(partial)} python - {q(model_id)} 2>&1 <<'PY'
+{inspect}PY
+) || fail "reading the image failed: $info"
+mv {q(partial)} {q(image)} || fail "cannot move the image into place"
+printf '{",".join(FACTS)}\\n%s,%s,%s,%s\\n' "$sha" "$size" "$docker" "$info" > output.partial.csv
+"""
+
+
+def run_here(model_id: str, body: str) -> pd.DataFrame:
+    """Run a download script on this machine, in a folder of its own; its result."""
+    if shutil.which("singularity") is None:
+        raise RuntimeError(
+            "singularity is not installed on this machine (Apptainer provides it)"
+        )
+    with tempfile.TemporaryDirectory(prefix="chemsampler-fetch-") as tmp:
+        script = Path(tmp) / "job.sh"
+        script.write_text(
+            "#!/bin/bash\nset -uo pipefail\nrm -f output.csv output.partial.csv\n"
+            + body
+            + "mv output.partial.csv output.csv\n"
+        )
+        ran = subprocess.run(
+            ["bash", str(script)], cwd=tmp, capture_output=True, text=True, check=False
+        )
+        output = Path(tmp) / "output.csv"
+        if not output.is_file():
+            raise RuntimeError(
+                f"{model_id}: the download script failed (exit {ran.returncode}): "
+                f"{ran.stderr[-400:]}"
+            )
+        return pd.read_csv(output, dtype=str, keep_default_na=False)
+
+
+def _record(model_id, version, name, found: Remote, facts: dict) -> dict:
+    docker = facts["docker"]
+    return {
+        "model": model_id,
+        "version": version,
+        "image": name,
+        "url": image_url(name),
+        "etag": found.etag,
+        "size": int(facts["size"]),
+        "sha256": facts["sha256"],
+        "docker": docker,
+        "tag": docker.rpartition(":")[2] if ":" in docker else "",
+        "framework": facts["framework"],
+        "consistency": facts["consistency"],
+        "fetched": datetime.datetime.now(datetime.timezone.utc).isoformat(
+            timespec="seconds"
+        ),
+    }
+
+
+def _write_record(folder, name: str, record: dict) -> None:
+    path = record_path(folder, name)
+    partial = path.with_suffix(".partial")
+    partial.write_text(json.dumps(record, indent=2) + "\n")
+    os.replace(partial, path)
+
+
+def fetch_images(
+    versions: dict,
+    folder,
+    *,
+    there: str | None = None,
+    run=run_here,
+    map_=map,
+    force: bool = False,
+) -> list[Fetched]:
+    """
+    Fetch the images of these models into `folder`, unless already there.
+
+    Parameters
+    ----------
+    versions : dict
+        Model id -> major version (`v1`).
+    folder : str or Path
+        The images' folder, as this machine sees it.
+    there : str, optional
+        The same folder as the machine that runs the downloads sees it (a
+        cluster's path); by default `folder`.
+    run : callable, optional
+        `run(model_id, script_body)` -> the script's result table: here
+        (`run_here`) or as a cluster job.
+    map_ : callable, optional
+        How the downloads are run together (a cluster's executor runs them side
+        by side).
+    force : bool, optional
+        Download again an image the bucket has rebuilt since it was fetched.
+
+    Returns
+    -------
+    list[Fetched]
+        One per model, in order.
+    """
+    folder = Path(folder).absolute()  # the script runs in a folder of its own
+    there = str(folder) if there is None else there
+    folder.mkdir(parents=True, exist_ok=True)
+    results, todo = {}, []
+    for model_id, version in versions.items():
+        name = image_name(model_id, check_version(model_id, version))
+        try:
+            found = remote(name)
+        except RuntimeError as e:
+            results[model_id] = Fetched(model_id, version, "failed", str(e))
+            continue
+        if found is None:
+            results[model_id] = Fetched(
+                model_id, version, "failed", f"no image {name} in models-sif"
+            )
+            continue
+        record = read_record(folder, name)
+        if record is not None and record.get("etag") == found.etag:
+            results[model_id] = Fetched(model_id, version, "present", record["tag"])
+        elif record is not None and not force:
+            results[model_id] = Fetched(
+                model_id,
+                version,
+                "stale",
+                "models-sif has a newer image; fetch --force replaces it",
+            )
+        else:
+            todo.append((model_id, version, name, found))
+
+    def download(item) -> Fetched:
+        model_id, version, name, found = item
+        try:
+            table = run(model_id, download_script(model_id, name, there, found.size))
+        except RuntimeError as e:
+            return Fetched(model_id, version, "failed", str(e))
+        row = table.iloc[0].to_dict()
+        if "error" in row:
+            return Fetched(model_id, version, "failed", row["error"])
+        record = _record(model_id, version, name, found, row)
+        _write_record(folder, name, record)
+        return Fetched(model_id, version, "downloaded", record["tag"])
+
+    for fetched in map_(download, todo):
+        results[fetched.model_id] = fetched
+    return [results[m] for m in versions]

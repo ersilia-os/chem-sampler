@@ -14,7 +14,7 @@ import click
 import pandas as pd
 
 from ..execution import Ran
-from .jobs import Job, stage_folder, write_model_job
+from .jobs import Job, stage_folder, write_model_job, write_script_job
 from .profiles import Profile, load_profile
 from .slurm import DONE, FAILED, PENDING, RUNNING, Cluster, sbatch_argv
 
@@ -117,6 +117,13 @@ class SlurmExecutor:
         write_model_job(job, model, smiles_list, where=self.profile.cluster_path)
         self._run(job)
         return Ran(pd.read_csv(job.folder / "output.csv"), job.state.elapsed or 0.0)
+
+    def run_script(self, name: str, body: str) -> pd.DataFrame:
+        """Run a shell script of chemsampler's own as one job; its `output.csv`."""
+        job = self._new_job(name)
+        write_script_job(job, body, self.profile.cluster_path)
+        self._run(job)
+        return pd.read_csv(job.folder / "output.csv", dtype=str, keep_default_na=False)
 
     @contextmanager
     def stage(self, label: str):
