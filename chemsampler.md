@@ -216,16 +216,15 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    message; relay it and let the user decide. If the user says a model should be
    there, suggest `chemsampler catalog --update`, which refreshes the catalog from the Hub.
    Similarity and generators are each optional, but at least one is needed.
-   `chemsampler fetch <ids>` (the samplers and the Hub annotators, plus `rdkit`
-   if `mw`, `qed` or `tanimoto` is used; `ID` follows the model's main branch,
-   `live`, and `ID@TAG` pins a release) writes `generators.csv` and
-   `similarity.csv` as `model,version`
-   and fetches them; it asks before it replaces those lists (`-f` does not ask),
-   and leaves `annotators.csv` to be written from step 1 — with each Hub
-   annotator's `version` (a release tag or `live`; empty for rdkit rows). Plain
-   `chemsampler fetch` fetches everything the CSVs list, the `rdkit`
-   environment included, after asking. Every model runs at the version its row
-   names; `run` refuses a clone at another one.
+   `chemsampler fetch <ID@v1 ...>` (the samplers and the Hub annotators, each
+   with its major version, always required; `mw`, `qed` and `tanimoto` need
+   nothing) writes `generators.csv` and `similarity.csv` as `model,version` and
+   downloads the models' SIF images (on the cluster by default, `--local` here);
+   it asks before it replaces those lists (`-f` does not ask), and leaves
+   `annotators.csv` to be written from step 1, with each Hub annotator's
+   `version` (`v1`; empty for rdkit rows). Plain `chemsampler fetch` fetches
+   everything the CSVs list, after asking. An image `models-sif` has rebuilt
+   since is reported, and replaced only with `-f`.
 
 8. **Remaining knobs.** Don't interrogate the user about each one, but don't
    apply any silently either: state the value that will be used, so it is
@@ -233,23 +232,24 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    command):
    - `--n-rounds` (default 5)
    - `--tolerance` (default 0.0)
-   - `--hpc NAME` (default: none, the run stays on this machine). It runs every
-     model as a Slurm job using a profile from `hpc.json` in the store (see
-     `docs/hpc.md`). Mention it only if the user has a cluster profile. Its
-     queue waits make it worth it only for slow models; that is the user's call.
-     With `--detach` the run itself becomes a job (the profile needs `env`):
-     the command returns at once and the run is followed in its `run.log`.
+   - Where the models run: by default as Slurm jobs on the profile `hpc.json`
+     (in chemsampler's folder) names as `default`; `--hpc NAME` picks another; `--local`
+     runs them on this machine, which is slow and only for small tests (see
+     `docs/hpc.md`). Without an `hpc.json` the run stops: write one from
+     `docs/hpc.example.json`, or pass `--local`. chemsampler stays on this
+     machine and reaches the cluster over ssh; keep the terminal open (or use
+     `tmux`) until the run ends.
 
-   Every Hub model runs from its clone, in its own conda environment, both of
-   which `chemsampler fetch` puts in the machine's store (`~/.chemsampler`, or
-   `$CHEMSAMPLER_HOME`, shared by every project; `chemsampler store` says where
-   it is and how to move it, `chemsampler catalog` lists what is there and
-   whether each environment is ready). If a model is missing, `run` says to use
-   `chemsampler fetch`: relay that and let the user decide whether to fetch it.
+   Every Hub model runs from its SIF image (`singularity exec --cleanenv`),
+   which `chemsampler fetch` downloads: into the cluster profile's `sif`
+   folder, or `$CHEMSAMPLER_HOME/sif` with `--local`. `inputs.json` records each
+   image's exact release and sha256. If an image is missing, `run` lists it and
+   says which `chemsampler fetch` to use: relay that and let the user decide
+   whether to fetch it.
 
 9. **Where the run lives.** Every run needs a project: if there is none,
    propose `chemsampler init -p <name>` (one per analysis; it refuses a folder
-   that exists, and records where the models go). Write the CSVs (and
+   that exists). Write the CSVs (and
    `smiles.csv` with the seeds) into its `input/` folder and let `run` pick its own dated folder under `runs/`,
    which also stores an `inputs.json` of what was resolved — no output folder
    to choose and nothing stale to inherit. Give `-p <project>` to every command

@@ -48,9 +48,8 @@ To limit similarity to the seed, add a Tanimoto annotator, e.g.
 `AnnotatorSpec("tanimoto", TanimotoAnnotator(), 0.4, "higher", priority="guard-rail")`
 (from `chemsampler.models.annotator`); `hill_climb` compares it with
 `seed_smiles`. `"lower"` pushes toward novelty instead, and as the primary it is
-optimized like any annotator. RDKit annotators built by hand, as here, are
-computed with chemsampler's own RDKit; those `load_inputs` builds run in the
-project's `rdkit` environment (`chemsampler fetch rdkit`), with the same values.
+optimized like any annotator. RDKit annotators, built by hand as here or by `load_inputs`, are
+computed with chemsampler's own RDKit, in this process.
 `seed_smiles` is optional (but required with a Tanimoto annotator); without one, round 1 is unconditionally the new
 best, but every Hub model needs a seed to run, so pass one in practice.
 

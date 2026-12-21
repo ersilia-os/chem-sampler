@@ -1,14 +1,20 @@
-"""Talking to Slurm: `sbatch`, `squeue`, `sacct` and `scancel`, here or over ssh.
+"""Talking to a Slurm cluster: its commands, and copying jobs' files to and fro.
 
-Each call is one small bash script, run with `bash -s` here, or on the login
-node a profile names with `ssh <host> bash -s`. Reading what Slurm answers is
-done by pure functions, so it can be tested without a cluster.
+Each call is one small command, run here with bash, or on the login node a
+profile names with `ssh <host>`. Files travel as tar archives on the same
+connection, so this machine never reads the cluster's disk. Reading what Slurm
+answers is done by pure functions, so it can be tested without a cluster.
 """
 
+import io
+import json
 import os
 import shlex
 import subprocess
+import tarfile
+import threading
 from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
 
 from .profiles import Profile
 
@@ -44,8 +50,10 @@ class JobState:
     ended: str = ""
 
 
-def sbatch_argv(profile: Profile, model_id: str, name: str, folder) -> list[str]:
-    """The `sbatch` command for one job whose `job.sh` is in `folder`."""
+def sbatch_argv(
+    profile: Profile, model_id: str, name: str, folder: str, node: str | None = None
+) -> list[str]:
+    """The `sbatch` command for one job whose `job.sh` is in `folder` (on the cluster)."""
     wants = profile.resources(model_id)
     argv = [
         "sbatch",
@@ -59,42 +67,35 @@ def sbatch_argv(profile: Profile, model_id: str, name: str, folder) -> list[str]
         f"--output={folder}/slurm.out",
         f"--error={folder}/slurm.err",
     ]
-    where = {"partition": profile.partition, "qos": profile.qos, "nodes": profile.nodes}
-    argv += _placement({**where, **wants})
+    for key in ("account", "partition", "qos"):
+        if getattr(profile, key):
+            argv.append(f"--{key}={getattr(profile, key)}")
+    for key in ("mem", "time"):
+        if wants[key]:
+            argv.append(f"--{key}={wants[key]}")
+    if node:
+        argv.append(f"--nodelist={node}")  # one node: a list would ask for all
     argv.append(f"{folder}/job.sh")
     return argv
 
 
-def driver_argv(profile: Profile, run_dir) -> list[str]:
-    """The `sbatch` command for the run's own job (`driver.sh` in `run_dir`)."""
-    log = f"{run_dir}/run.log"
-    argv = [
-        "sbatch",
-        "--parsable",
-        "--job-name=chemsampler",
-        "--nodes=1",
-        "--ntasks=1",
-        f"--cpus-per-task={profile.driver_resources()['cpus']}",
-        # preempted, it goes back to the queue and resumes the run where it was
-        "--requeue",
-        # every start writes after the last one, not over it
-        "--open-mode=append",
-        f"--output={log}",
-        f"--error={log}",
-    ]
-    argv += _placement(profile.driver_resources())
-    argv.append(f"{run_dir}/driver.sh")
-    return argv
-
-
-def _placement(wants: dict) -> list[str]:
-    argv = []
-    for key in ("partition", "qos", "mem", "time"):
-        if wants[key]:
-            argv.append(f"--{key}={wants[key]}")
-    if wants["nodes"]:
-        argv.append(f"--nodelist={','.join(wants['nodes'])}")
-    return argv
+def freest(text: str, nodes) -> str | None:
+    """
+    The node with the most idle CPUs in `sinfo -o "%n %C"` output (CPUs as
+    allocated/idle/other/total); a tie goes to the first in `nodes`. None if
+    Slurm lists none of them.
+    """
+    idle = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) != 2 or parts[0] not in nodes:
+            continue
+        counts = parts[1].split("/")
+        if len(counts) == 4 and counts[1].isdigit():
+            idle[parts[0]] = max(idle.get(parts[0], 0), int(counts[1]))
+    if not idle:
+        return None
+    return max(nodes, key=lambda n: (idle.get(n, -1), -list(nodes).index(n)))
 
 
 def parse_states(text: str) -> dict[str, JobState]:
@@ -150,10 +151,14 @@ def _when(value: str) -> str:
 
 
 class Cluster:
-    """The Slurm commands of one profile, run here or on its login node."""
+    """The Slurm commands of one profile, and its files, here or on its login node."""
+
+    #: ssh connections open at once (a login node limits sessions per connection).
+    SESSIONS = 4
 
     def __init__(self, profile: Profile):
         self.profile = profile
+        self._sessions = threading.BoundedSemaphore(self.SESSIONS)
 
     @property
     def here(self) -> bool:
@@ -164,23 +169,30 @@ class Cluster:
     def where(self) -> str:
         return "this machine" if self.here else self.profile.ssh
 
-    def shell(self, script: str) -> str:
-        """Run a bash script where Slurm is; return what it printed."""
+    def call(self, command: str, data: bytes = b"") -> bytes:
+        """Run a shell command where Slurm is, `data` as its input; its output."""
         if self.here:
-            argv = ["bash", "-s"]
+            argv = ["bash", "-c", command]
         else:
             argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30"]
-            argv += [self.profile.ssh, "bash -s"]
+            argv += [self.profile.ssh, command]
         try:
-            done = subprocess.run(
-                argv, input=script, capture_output=True, text=True, check=False
-            )
+            with self._sessions:
+                done = subprocess.run(
+                    argv, input=data, capture_output=True, check=False
+                )
         except OSError as e:
-            raise RuntimeError(f"could not reach Slurm on {self.where}: {e}") from e
+            raise RuntimeError(f"could not reach {self.where}: {e}") from e
         if done.returncode != 0:
-            said = (done.stderr or done.stdout).strip()[-400:]
-            raise RuntimeError(f"Slurm on {self.where} failed: {said}")
+            said = (done.stderr or done.stdout).decode(errors="replace").strip()
+            raise RuntimeError(f"on {self.where}: {said[-400:] or 'it failed'}")
         return done.stdout
+
+    def shell(self, script: str) -> str:
+        """Run a bash script where Slurm is; return what it printed."""
+        return self.call("bash -s", script.encode()).decode(errors="replace")
+
+    # --- Slurm --------------------------------------------------------------------
 
     def submit(self, argvs: list[list[str]]) -> list[str]:
         """Submit jobs (their `sbatch_argv`); return their ids, in order."""
@@ -203,35 +215,159 @@ class Cluster:
     def cancel(self, job_ids: list[str]) -> None:
         self.shell("scancel " + " ".join(shlex.quote(i) for i in job_ids) + "\n")
 
-    def preflight(self, folders, partition=None, nodes=None) -> list[str]:
+    def pick_node(self, nodes) -> str | None:
+        """Of `nodes`, the one with the most idle CPUs now (None without nodes)."""
+        if not nodes:
+            return None
+        names = shlex.quote(",".join(nodes))
+        found = freest(self.shell(f"sinfo -n {names} -h -o '%n %C'\n"), nodes)
+        return found or nodes[0]
+
+    def preflight(self, folders=(), make=()) -> list[str]:
         """
         Problems that would stop jobs from running, one line each (none: ready):
-        missing Slurm commands, an unknown partition or node (the profile's,
-        unless others are given), a folder the cluster cannot see.
+        missing Slurm commands or singularity, an unknown account, partition or
+        node, a folder of `folders` that is not there, one of `make` that cannot
+        be made.
         """
-        partition = partition or self.profile.partition
-        nodes = self.profile.nodes if nodes is None else nodes
+        profile = self.profile
         lines = [
-            "for c in sbatch squeue sacct scancel sinfo; do",
-            '  command -v "$c" >/dev/null || echo "Slurm command not found: $c"',
+            "for c in sbatch squeue sacct scancel sinfo singularity; do",
+            '  command -v "$c" >/dev/null || echo "command not found on the cluster: $c"',
             "done",
         ]
-        if partition:
-            p = shlex.quote(partition)
+        if profile.partition:
+            p = shlex.quote(profile.partition)
             lines.append(
                 f'[ -n "$(sinfo -h -p {p} -o %P 2>/dev/null)" ] '
-                f"|| echo 'no partition {partition}'"
+                f"|| echo {shlex.quote(f'no partition {profile.partition}')}"
             )
-        for node in nodes:
+        if profile.account:
+            a = shlex.quote(profile.account)
+            lines.append(
+                f'[ -n "$(sacctmgr -n -P show assoc user=$USER account={a} '
+                f'format=account 2>/dev/null)" ] '
+                f"|| echo {shlex.quote(f'you have no Slurm account {profile.account}')}"
+            )
+        for node in profile.nodes:
             n = shlex.quote(node)
             lines.append(
-                f"[ -n \"$(sinfo -h -n {n} -o %N 2>/dev/null)\" ] || echo 'no node {node}'"
+                f'[ -n "$(sinfo -h -n {n} -o %N 2>/dev/null)" ] '
+                f"|| echo {shlex.quote(f'no node {node}')}"
             )
         for folder in folders:
             f = shlex.quote(str(folder))
             lines.append(
-                f"[ -d {f} ] || echo {shlex.quote(f'the cluster cannot see {folder}')}"
+                f"[ -d {f} ] || echo {shlex.quote(f'no folder {folder} on the cluster')}"
+            )
+        for folder in make:
+            f = shlex.quote(str(folder))
+            lines.append(
+                f"mkdir -p {f} 2>/dev/null "
+                f"|| echo {shlex.quote(f'cannot make {folder} on the cluster')}"
             )
         return [
             line for line in self.shell("\n".join(lines) + "\n").splitlines() if line
         ]
+
+    # --- files ------------------------------------------------------------------------
+
+    def send(self, folder, there: str) -> None:
+        """Copy the files of `folder` (here) into `there` (on the cluster), made anew."""
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w") as tar:
+            for path in sorted(Path(folder).iterdir()):
+                if path.is_file():
+                    tar.add(path, arcname=path.name)
+        q = shlex.quote(there)
+        self.call(f"rm -rf {q} && mkdir -p {q} && tar -xf - -C {q}", buffer.getvalue())
+
+    def read(self, there: str, names, needs=None) -> dict[str, bytes]:
+        """
+        The files `names` of folder `there` that exist, by name; one whose name
+        `needs` maps to another file is read only if that file exists too.
+        """
+        needs = needs or {}
+        tests = []
+        for name in names:
+            test = f"[ -f {shlex.quote(name)} ]"
+            if name in needs:
+                test += f" && [ -f {shlex.quote(needs[name])} ]"
+            tests.append(f"{test} && printf '%s\\n' {shlex.quote(name)}")
+        script = "; ".join(tests) if tests else "true"
+        q = shlex.quote(there)
+        data = self.call(
+            f"cd {q} 2>/dev/null || exit 0; {{ {script}; }} | tar -cf - -T -"
+        )
+        found = {}
+        if not data:
+            return found
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            for member in tar.getmembers():
+                if member.isfile() and member.name in names:
+                    found[member.name] = tar.extractfile(member).read()
+        return found
+
+    def receive(self, there: str, folder, names) -> list[str]:
+        """Copy the files `names` of `there` that exist into `folder`; their names."""
+        found = self.read(there, names)
+        for name, data in found.items():
+            (Path(folder) / name).write_bytes(data)
+        return sorted(found)
+
+    def write(self, path: str, text: str) -> None:
+        """Write a text file on the cluster, whole or not at all."""
+        q = shlex.quote(path)
+        partial = shlex.quote(path + ".partial")
+        parent = shlex.quote(str(PurePosixPath(path).parent))
+        self.call(
+            f"mkdir -p {parent} && cat > {partial} && mv {partial} {q}", text.encode()
+        )
+
+    def remove(self, there: str) -> None:
+        """Delete a folder (or file) on the cluster."""
+        self.call(f"rm -rf {shlex.quote(there)}")
+
+
+class ClusterImages:
+    """
+    A cluster's folder of images (a profile's `sif`), read and written over
+    ssh; the same interface as `chemsampler.hub.sif.ImageFolder`.
+    """
+
+    def __init__(self, cluster: Cluster, folder: str):
+        self.cluster = cluster
+        self.folder = folder
+
+    @property
+    def where(self) -> str:
+        return self.folder
+
+    def records(self, names) -> dict[str, dict]:
+        """The record of each image of `names` that is there with its record."""
+        files = {f"{name}.json": name for name in names}
+        found = self.cluster.read(self.folder, list(files), needs=files)
+        records = {}
+        for file, data in found.items():
+            try:
+                records[files[file]] = json.loads(data)
+            except ValueError:
+                continue  # a broken record counts as none: fetch writes it again
+        return records
+
+    def save(self, name: str, record: dict) -> None:
+        text = json.dumps(record, indent=2) + "\n"
+        self.cluster.write(f"{self.folder.rstrip('/')}/{name}.json", text)
+
+    def listing(self) -> dict[str, dict]:
+        """Every image there with its record, by file name."""
+        q = shlex.quote(self.folder)
+        names = self.cluster.shell(
+            f"cd {q} 2>/dev/null && ls -1 | grep '[.]sif$' || true\n"
+        )
+        return self.records(sorted(names.split()))
+
+    def delete(self, name: str) -> None:
+        """Delete an image and its record (a record first: a half delete is no image)."""
+        path = shlex.quote(f"{self.folder.rstrip('/')}/{name}")
+        self.cluster.call(f"rm -f {path}.json && rm -f {path}")

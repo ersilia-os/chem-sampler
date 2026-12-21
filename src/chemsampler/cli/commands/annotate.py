@@ -21,7 +21,7 @@ from ..options import project_option
     "--model",
     "model_id",
     default=None,
-    help="Score with this one model instead (a Hub id, or mw / qed / tanimoto).",
+    help="Score with this one model instead (a Hub ID@v1, or mw / qed / tanimoto).",
 )
 @click.option("--smiles", required=True, help="SMILES of the molecule to score.")
 def annotate_cmd(
@@ -46,10 +46,11 @@ def annotate_cmd(
     apart, per_seed = [], {}
     try:
         if single:
-            # without --path, load_annotator looks for a project from here itself
+            # the seeds (for tanimoto) are the project's: here, or --path
             marker = None if path is None else locate_project(path) / PROJECT_FILE
             config = None if marker is None else str(marker)
-            annotator = load_annotator(source, model_id, config=config)
+            model_id, _, version = model_id.partition("@")
+            annotator = load_annotator(source, model_id, version or None)
             values = {model_id: annotator}
             if isinstance(annotator, TanimotoAnnotator):
                 seeds = load_seeds(config)

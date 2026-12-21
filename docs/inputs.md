@@ -3,10 +3,10 @@
 Annotators are required, and so is at least one of similarity and generators.
 They are three CSV files in the project's `input/` folder, and a fourth for the
 seeds; `chemsampler init` writes a template of all four (one similarity model,
-one generator, a Hub annotator with RDKit guard-rails, all `live`, and
-ibuprofen as the seed). `chemsampler fetch ID [ID ...]` sets `similarity.csv` and
-`generators.csv` to the ids it is given, `live` or at the release of `ID@TAG` (a
-role with none has its file removed); `annotators.csv` is always yours to write.
+one generator, a Hub annotator with RDKit guard-rails, all at `v1`, and
+ibuprofen as the seed). `chemsampler fetch ID@v1 [ID@v1 ...]` sets
+`similarity.csv` and `generators.csv` to the ids it is given (a role with none
+has its file removed); `annotators.csv` is always yours to write.
 
 | Input | CSV in `input/` |
 |---|---|
@@ -15,18 +15,15 @@ role with none has its file removed); `annotators.csv` is always yours to write.
 | annotators | `annotators.csv`, header `source,model,version,cutoff,direction,priority` (+ `column`) |
 | seeds | `smiles.csv`, header `smiles`, one SMILES per row |
 
-`version` is a release tag of the model's GitHub repository, e.g. `v1.0.0` (its
-releases are at `https://github.com/ersilia-os/<model>/releases`), or `live`: the
-latest commit of its main branch, which need not be a release. A Hub model needs
-one: an empty cell is an error that says where to find it. An
-`rdkit` annotator has none (leave the cell empty). A model listed in two files
-must have the same version in both. `fetch` checks each clone out at its
-version (`live`: its main branch, pulled), and `run` refuses a clone at another
-one (for `live`, one that is not on its main branch; only `fetch` can tell
-whether it is the latest commit). The old one-column headers
+`version` is the model's major version, e.g. `v1`: models run from Ersilia's
+SIF images, one per model and major version, and the exact release inside
+(e.g. `v1.1.0`) is recorded when the image is fetched. A Hub model needs one: an
+empty cell, `live` or a full tag such as `v1.0.0` is an error. An `rdkit`
+annotator has none (leave the cell empty). A model listed in two files must have
+the same version in both. The old one-column headers
 (`similarity`, `generators`) and an `annotators.csv` without `version` are
 refused. In a config file the lists are objects:
-`"generators": [{"model": "eos9p57", "version": "v1.0.0"}]`, and an annotator
+`"generators": [{"model": "eos9p57", "version": "v1"}]`, and an annotator
 object takes a `version` key.
 
 `run` needs a seed: the molecules in `smiles.csv`, or the one SMILES of
@@ -51,31 +48,28 @@ winner must satisfy).
 fingerprints, radius 2, 2048 bits; the seed itself scores 1.0).
 As a guard-rail it keeps candidates near the seed (`0.4,higher`), away from it
 (`0.6,lower`) or both (`0.4-0.9,range`); as a primary, `lower` pushes the search
-away from the seed. `mw`, `qed` and `tanimoto` run in the `rdkit` environment,
-which `chemsampler fetch rdkit` builds (this Python's version and chemsampler's
-own RDKit, so the values are the same everywhere): as a process of its own
-here, as a job on a cluster. `column` (a multi-output Hub model) is optional.
+away from the seed. `mw`, `qed` and `tanimoto` are computed by chemsampler
+itself, with the RDKit it pins, on the machine that drives the run, also for a
+cluster run: nothing to fetch, and the same values everywhere. `column` (a multi-output Hub model) is optional.
 
 ## The project file
 
-`chemsampler init` writes every location into the project's `chemsampler.json`,
+`chemsampler init` writes the project's two folders into its `chemsampler.json`,
 as absolute paths:
 
 ```json
 {
   "path_to_models": "/home/you/projects/my-run/input",
-  "path_to_runs": "/home/you/projects/my-run/runs",
-  "path_to_model_repositories": "/home/you/.chemsampler/models",
-  "path_to_envs": "/home/you/.chemsampler/envs"
+  "path_to_runs": "/home/you/projects/my-run/runs"
 }
 ```
 
 `path_to_models` is the folder with the input CSVs, `path_to_runs` where each run
-writes its dated folder, and the last two where `fetch` puts the model clones and
-their conda environments: this machine's store unless `init --models DIR
---envs DIR` named others. To change a location later, edit the file (a relative
-path there is relative to the project folder); never move model or environment
-folders after `fetch`.
+writes its dated folder. To change one later, edit the file (a relative path there
+is relative to the project folder). The models' images are not the project's:
+see the README. A file of chemsampler 0.1 that also names
+`path_to_model_repositories` and `path_to_envs` is refused: delete those two keys
+and give each Hub model in `input/*.csv` its major version.
 
 A copied or moved project still names the old folders. Commands refuse a project
 whose input or runs folder belongs to another project, so a copy never reads the

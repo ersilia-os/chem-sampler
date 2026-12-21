@@ -14,19 +14,13 @@ _REMOVED_OPTIONS = ("tanimoto_cutoff", "original_seed_smiles")
 )
 @project_option
 @click.argument("run", required=False)
-@click.option(
-    "--detach",
-    is_flag=True,
-    default=False,
-    help="Continue it as a cluster job (runs that used --hpc).",
-)
-def resume_cmd(path: str | None, run: str | None, detach: bool) -> None:
+def resume_cmd(path: str | None, run: str | None) -> None:
     """Continue a stopped run from the rounds it finished (default: the latest run)."""
     from ... import runs
     from ...config import load_inputs
     from ...project import PROJECT_FILE, Project, locate_project
     from ...utils.logging import logger
-    from .run import detach_run, execute
+    from .run import execute
 
     try:
         root = locate_project(path)
@@ -59,21 +53,21 @@ def resume_cmd(path: str | None, run: str | None, detach: bool) -> None:
                 f"{run_dir.name} was made by an older chemsampler, before each "
                 "seed had its own folder: start it again"
             )
+        if "path_to_envs" in record:
+            raise ValueError(
+                f"{run_dir.name} was made by an older chemsampler, whose models ran "
+                "from clones and conda environments: start it again"
+            )
         if not record["run"]["verbose"]:
             logger.set_quiet_mode(True)
         # the inputs as the run found them, not as the project has them now
         inputs = load_inputs(
             str(root / PROJECT_FILE),
             path_to_models=str(run_dir / runs.INPUT_FOLDER),
-            path_to_model_repositories=record["path_to_model_repositories"],
-            path_to_envs=record["path_to_envs"],
         )
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
         sys.exit(1)
 
-    if detach:
-        detach_run(inputs, record, run_dir, root)
-        return
     click.echo(f"Resuming {run_dir.name} ({record['run']['status']}).")
     execute(inputs, record, run_dir)

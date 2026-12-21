@@ -17,7 +17,7 @@ _EPILOG = """\b
 Typical use:
   chemsampler init -p my-run && cd my-run
   (edit input/*.csv; the seeds go in input/smiles.csv)
-  chemsampler fetch          (asks, then fetches what input/*.csv lists)
+  chemsampler fetch          (asks, then downloads the images input/*.csv lists)
   chemsampler run"""
 
 

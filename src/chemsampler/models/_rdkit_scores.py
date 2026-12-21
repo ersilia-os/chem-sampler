@@ -1,7 +1,7 @@
 """The in-house RDKit annotators' scores, in a file that needs only RDKit.
 
-chemsampler runs a copy of this file with the `rdkit` environment's Python
-(the one `chemsampler fetch rdkit` builds), here or as a cluster job:
+chemsampler calls `score` in its own process, with the RDKit it pins. The file
+also runs on its own, with any Python that has RDKit:
 
     python _rdkit_scores.py <name> <input.csv> <output.csv> [<seed>]
 

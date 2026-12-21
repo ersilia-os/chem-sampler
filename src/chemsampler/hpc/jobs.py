@@ -1,32 +1,34 @@
 """One cluster job: its folder in the run, and the `job.sh` a node runs.
 
-A node needs neither conda nor chemsampler: a Hub model runs its `run.sh` with
-its own environment first on PATH (as `HubModel` does here), an RDKit annotator
-runs a copy of `_rdkit_scores.py` with the `rdkit` environment's Python. The
-output is written under another name and renamed when complete, so a job that is
-preempted and starts over never leaves half a file behind.
+The folder is written here, in the run's folder, then copied to the cluster
+(`Cluster.send`); `job.sh` names the cluster's copy.
+
+A node needs only singularity: a Hub model runs from its SIF image, as
+`HubModel` does here, with the job's folder bound in. The output is written under
+another name and renamed when complete, so a job that is preempted and starts
+over never leaves half a file behind.
 """
 
 import re
 import shlex
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 
-from ..models import _rdkit_scores
+from ..hub import sif
 from .slurm import JobState
+
+#: The image starts with a clean environment: the job's CPUs are passed in.
+_THREADS = {
+    name: "$threads"
+    for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+}
 
 _HEADER = """#!/bin/bash
 # Written by chemsampler: {what}, on {count} molecule(s).
 set -euo pipefail
-unset PYTHONPATH
-export PATH={env}/bin:"$PATH"
-export LD_LIBRARY_PATH={env}/lib${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}
-export PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1
 threads=${{SLURM_CPUS_PER_TASK:-1}}
-export OMP_NUM_THREADS=$threads MKL_NUM_THREADS=$threads OPENBLAS_NUM_THREADS=$threads
 cd {folder}
 rm -f output.csv output.partial.csv
 """
@@ -76,43 +78,45 @@ def stage_folder(run_dir, number: int, label: str) -> Path:
     return Path(run_dir) / "jobs" / f"{number:02d}-{word}"
 
 
-def write_model_job(job: Job, model, smiles_list: list[str]) -> None:
-    """The input and `job.sh` of a Hub model's job (see `HubModel.files`)."""
-    framework, run_sh, app = model.files()
-    env = model.env_dir()
-    if env is None:
-        raise RuntimeError(
-            f"{model.model_id}: a cluster job needs the environment "
-            "`chemsampler fetch` builds; this model has none"
-        )
-    _write_input(job, smiles_list)
-    q = shlex.quote
-    script = _HEADER.format(
-        what=model.model_id,
-        count=len(smiles_list),
-        env=q(str(env)),
-        folder=q(str(job.folder)),
-    )
-    script += f"bash {q(run_sh)} {q(framework)} input.csv output.partial.csv {q(app)}\n"
-    _finish_script(job, script)
-
-
-def write_rdkit_job(
-    job: Job, name: str, smiles_list: list[str], rdkit_env, args=()
+def write_model_job(
+    job: Job, model, smiles_list: list[str], record: dict, images: str, there: str
 ) -> None:
-    """The input, scorer and `job.sh` of an in-house RDKit annotator's job."""
+    """
+    The input and `job.sh` of a Hub model's job, which runs its image from
+    `images` (the cluster's folder; `record` is the image's) in `there`, the
+    job's folder on the cluster.
+    """
+    image = f"{images.rstrip('/')}/{sif.image_name(model.model_id, model.version)}"
     _write_input(job, smiles_list)
-    shutil.copy(_rdkit_scores.__file__, job.folder / "_rdkit_scores.py")
     q = shlex.quote
     script = _HEADER.format(
-        what=name,
-        count=len(smiles_list),
-        env=q(str(rdkit_env)),
-        folder=q(str(job.folder)),
+        what=model.model_id, count=len(smiles_list), folder=q(there)
     )
-    extra = "".join(f" {q(arg)}" for arg in args)  # the seed, for tanimoto
-    script += f"python _rdkit_scores.py {q(name)} input.csv output.partial.csv{extra}\n"
+    argv = sif.run_argv(
+        image, record["framework"], there, "output.partial.csv", env=_THREADS
+    )
+    variables = argv.index("--env") + 1  # double quotes: bash expands $threads
+    script += (
+        " ".join(f'"{a}"' if k == variables else q(a) for k, a in enumerate(argv))
+        + "\n"
+    )
     _finish_script(job, script)
+
+
+def write_script_job(job: Job, body: str, there: str) -> None:
+    """
+    The `job.sh` of a job that runs a shell script of chemsampler's own (an
+    image download) in `there`, the job's folder on the cluster: `body` writes
+    `output.partial.csv`. Nothing is put on PATH.
+    """
+    job.folder.mkdir(parents=True, exist_ok=True)
+    script = (
+        f"#!/bin/bash\n# Written by chemsampler: {job.model_id}.\n"
+        "set -uo pipefail\n"
+        f"cd {shlex.quote(there)}\n"
+        "rm -f output.csv output.partial.csv\n"
+    )
+    _finish_script(job, script + body)
 
 
 def _write_input(job: Job, smiles_list: list[str]) -> None:

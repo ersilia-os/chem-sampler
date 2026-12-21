@@ -390,7 +390,6 @@ def validate_models(
 def sort_by_role(
     model_ids: Sequence[str],
     *,
-    in_house: Sequence[str] = (),
     catalog: Catalog | None = None,
 ) -> dict[str, list[str]]:
     """
@@ -399,10 +398,7 @@ def sort_by_role(
     Parameters
     ----------
     model_ids : Sequence[str]
-        Hub ids, and in-house names.
-    in_house : Sequence[str]
-        Names that are not Hub models but count as annotators (`rdkit`, the
-        environment `mw`, `qed` and `tanimoto` run in).
+        Hub ids.
     catalog : Catalog, optional
         Defaults to the catalog file shipped with the package.
 
@@ -410,22 +406,21 @@ def sort_by_role(
     -------
     dict[str, list[str]]
         Ids by role (`generators`, `similarity`, `annotators`), in the order
-        given; in-house names are annotators.
+        given. The annotators may be none: `annotators.csv` names them, and the
+        RDKit ones need nothing fetched.
 
     Raises
     ------
     ValueError
         Listing every problem: an id not in the catalog, a similarity model
-        chemsampler does not support, no annotator, or no generator nor similarity model.
+        chemsampler does not support, or no generator nor similarity model.
     """
     catalog = catalog or read_catalog()
     known = catalog.by_id()
     roles = {role: [] for role in ROLES}
     problems = []
     for model_id in model_ids:
-        if model_id in in_house:
-            roles["annotators"].append(model_id)
-        elif model_id not in known:
+        if model_id not in known:
             problems.append(
                 f"{model_id} is not a generator, similarity or annotation model in "
                 f"the catalog built on {catalog.built} (`chemsampler catalog "
@@ -437,11 +432,6 @@ def sort_by_role(
             problems.append(not_allowed_similarity_message(model_id))
         else:
             roles[known[model_id].role].append(model_id)
-    if not roles["annotators"]:
-        problems.append(
-            "no annotator: name at least one (a Hub model, or rdkit for mw, qed "
-            "and tanimoto)"
-        )
     if not (roles["generators"] or roles["similarity"]):
         problems.append("no generator nor similarity model: name at least one")
     if problems:

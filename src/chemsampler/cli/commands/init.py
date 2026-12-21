@@ -20,21 +20,6 @@ def _folder_to_enter(root: Path) -> str:
         return shlex.quote(str(root))
 
 
-def _absolute(path) -> Path:
-    return Path(os.path.abspath(os.path.expanduser(path)))
-
-
-def _model_folders(models: str | None, envs: str | None) -> tuple[Path, Path]:
-    """The folders to record: the ones given, and this machine's store for the rest."""
-    if models is None or envs is None:
-        from ... import store
-
-        shared = store.resolve()  # an old config.json in it raises ValueError
-        models = shared.models if models is None else models
-        envs = shared.envs if envs is None else envs
-    return _absolute(models), _absolute(envs)
-
-
 @chemsampler_cli.command(
     "init", short_help="Create a project for one analysis (inputs and results)."
 )
@@ -44,17 +29,7 @@ def _model_folders(models: str | None, envs: str | None) -> tuple[Path, Path]:
     type=click.Path(),
     help=f"Folder to create (default: ./{DEFAULT_NAME}).",
 )
-@click.option(
-    "--models",
-    type=click.Path(file_okay=False),
-    help="Where fetch clones the models (default: the store, see `chemsampler store`).",
-)
-@click.option(
-    "--envs",
-    type=click.Path(file_okay=False),
-    help="Where fetch builds their environments (default: the store).",
-)
-def init_cmd(path: str | None, models: str | None, envs: str | None) -> None:
+def init_cmd(path: str | None) -> None:
     """Create a new project folder (input/ and runs/) for one analysis."""
     from ...project import create_project, find_project
 
@@ -70,15 +45,9 @@ def init_cmd(path: str | None, models: str | None, envs: str | None) -> None:
         sys.exit(1)
 
     try:
-        models_dir, envs_dir = _model_folders(models, envs)
-    except ValueError as e:
-        click.secho(f"could not create the project: {e}", fg="red", err=True)
-        sys.exit(1)
-
-    try:
         root.mkdir(parents=True)
         try:
-            created = create_project(root, models_dir, envs_dir)
+            created = create_project(root)
         except (OSError, ValueError):
             # the folder is ours and half-made: leave nothing that blocks a retry
             shutil.rmtree(root, ignore_errors=True)
@@ -90,8 +59,6 @@ def init_cmd(path: str | None, models: str | None, envs: str | None) -> None:
     click.secho(f"Project ready in {root}:", fg="green")
     for item in created:
         click.echo(f"  {item}")
-    click.echo(f"Models go to:       {models_dir}")
-    click.echo(f"Environments go to: {envs_dir}")
     outer = find_project(root.parent)
     if outer is not None:
         click.secho(

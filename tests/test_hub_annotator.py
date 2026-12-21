@@ -7,7 +7,7 @@ from chemsampler.models.hub_annotator import HubAnnotator
 class FakeHubModel:
     """Stands in for HubModel, recording each run() call's chunk size."""
 
-    def __init__(self, model_id, models_dir=None, envs_dir=None):
+    def __init__(self, model_id, version=None):
         self.model_id = model_id
         self.elapsed = 0.0
         self.calls = []
@@ -22,7 +22,7 @@ class FakeHubModel:
 @pytest.fixture
 def annotator(monkeypatch):
     monkeypatch.setattr("chemsampler.models.hub_annotator.HubModel", FakeHubModel)
-    return HubAnnotator("fake-model")
+    return HubAnnotator("fake-model", "v1")
 
 
 def test_scores_every_molecule(annotator):
@@ -68,4 +68,4 @@ def test_rejects_similarity_model(monkeypatch):
     monkeypatch.setattr("chemsampler.models.hub_annotator.HubModel", FakeHubModel)
 
     with pytest.raises(ValueError, match="HubSimilarity"):
-        HubAnnotator("eos8nyg")
+        HubAnnotator("eos8nyg", "v1")

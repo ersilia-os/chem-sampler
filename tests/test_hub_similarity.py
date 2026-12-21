@@ -10,7 +10,7 @@ from chemsampler.models.similarity import HubSimilarity
 class FakeHubModel:
     """Stands in for HubModel, returning ranked neighbours that include the seed."""
 
-    def __init__(self, model_id, models_dir=None, envs_dir=None):
+    def __init__(self, model_id, version=None):
         self.model_id = model_id
         self.elapsed = 0.0
 
@@ -29,7 +29,7 @@ class FakeHubModel:
 @pytest.fixture
 def similarity(monkeypatch):
     monkeypatch.setattr("chemsampler.models.similarity.HubModel", FakeHubModel)
-    return HubSimilarity("eos8nyg")
+    return HubSimilarity("eos8nyg", "v1")
 
 
 def test_search_drops_seed_unparsable_and_duplicates_keeping_rank_order(similarity):
@@ -55,7 +55,7 @@ def test_search_by_model_is_keyed_by_model_id(similarity):
 
 def test_rejects_a_model_that_is_not_a_similarity_model():
     with pytest.raises(ValueError, match="not meant to be used in chemsampler"):
-        HubSimilarity("eos9taz")
+        HubSimilarity("eos9taz", "v1")
 
 
 @pytest.mark.parametrize(
@@ -64,4 +64,4 @@ def test_rejects_a_model_that_is_not_a_similarity_model():
 def test_the_allowed_similarity_models_are_accepted(monkeypatch, model):
     monkeypatch.setattr("chemsampler.models.similarity.HubModel", FakeHubModel)
 
-    assert HubSimilarity(model).search_by_model("CCO") == {model: ["CCN", "CCC"]}
+    assert HubSimilarity(model, "v1").search_by_model("CCO") == {model: ["CCN", "CCC"]}

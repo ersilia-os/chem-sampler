@@ -7,7 +7,7 @@ from chemsampler.models.generator import HubGenerator, SeedRequiredError
 class FakeHubModel:
     """Stands in for HubModel, returning two fixed candidates per call."""
 
-    def __init__(self, model_id, models_dir=None, envs_dir=None):
+    def __init__(self, model_id, version=None):
         self.model_id = model_id
         self.elapsed = 0.0
 
@@ -18,7 +18,7 @@ class FakeHubModel:
 @pytest.fixture
 def generator(monkeypatch):
     monkeypatch.setattr("chemsampler.models.generator.HubModel", FakeHubModel)
-    return HubGenerator("fake-model")
+    return HubGenerator("fake-model", "v1")
 
 
 def test_raises_when_seed_is_none(generator):
@@ -37,4 +37,4 @@ def test_rejects_similarity_model(monkeypatch):
     monkeypatch.setattr("chemsampler.models.generator.HubModel", FakeHubModel)
 
     with pytest.raises(ValueError, match="HubSimilarity"):
-        HubGenerator("eos8nyg")
+        HubGenerator("eos8nyg", "v1")

@@ -27,11 +27,8 @@ class HubGenerator:
     ----------
     model_id : str
         Ersilia identifier of the generative model (e.g. "eos9taz").
-    models_dir : str
-        Folder holding the model repositories, passed through to `HubModel`.
-    envs_dir : str, optional
-        Folder holding the models' conda environments, passed through to
-        `HubModel`.
+    version : str
+        Its major version (e.g. "v1"): the SIF image it runs from.
 
     Raises
     ------
@@ -42,8 +39,7 @@ class HubGenerator:
     def __init__(
         self,
         model_id: str,
-        models_dir: str | None = None,
-        envs_dir: str | None = None,
+        version: str,
     ):
         if model_id in SIMILARITY_MODEL_IDS:
             raise ValueError(
@@ -51,7 +47,7 @@ class HubGenerator:
                 "use HubSimilarity"
             )
         self.model_id = model_id
-        self._hub_model = HubModel(model_id, models_dir=models_dir, envs_dir=envs_dir)
+        self._hub_model = HubModel(model_id, version)
 
     def generate(self, seed_smiles: str | None) -> list[str]:
         """
