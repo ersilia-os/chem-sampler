@@ -63,7 +63,7 @@ def resume_cmd(path: str | None, run: str | None) -> None:
         # the inputs as the run found them, not as the project has them now
         inputs = load_inputs(
             str(root / PROJECT_FILE),
-            path_to_models=str(run_dir / runs.INPUT_FOLDER),
+            path_to_input=str(run_dir / runs.INPUT_FOLDER),
         )
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")

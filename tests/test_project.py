@@ -23,7 +23,7 @@ def test_init_creates_only_what_a_project_owns(tmp_path):
     assert sorted(p.name for p in root.iterdir()) == [PROJECT_FILE, "input", "runs"]
     # absolute, so the file shows where everything is
     assert json.loads((root / PROJECT_FILE).read_text()) == {
-        "path_to_models": str(root / "input"),
+        "path_to_input": str(root / "input"),
         "path_to_runs": str(root / "runs"),
     }
     for name in TEMPLATES:
@@ -37,7 +37,7 @@ def test_a_project_holds_no_model_folder(tmp_path):
 
     marker = json.loads((tmp_path / PROJECT_FILE).read_text())
 
-    assert sorted(marker) == ["path_to_models", "path_to_runs"]
+    assert sorted(marker) == ["path_to_input", "path_to_runs"]
 
 
 def test_init_is_safe_to_repeat_and_keeps_edited_inputs(tmp_path):
@@ -61,7 +61,7 @@ def test_init_fills_in_only_what_is_missing(tmp_path):
 
 
 def test_a_custom_layout_in_the_marker_file_is_respected(tmp_path):
-    (tmp_path / PROJECT_FILE).write_text(json.dumps({"path_to_models": "csvs"}))
+    (tmp_path / PROJECT_FILE).write_text(json.dumps({"path_to_input": "csvs"}))
 
     create_project(tmp_path)
     project = Project.load(tmp_path)
@@ -106,7 +106,7 @@ def test_a_broken_marker_file_is_explained(tmp_path):
 def test_the_templates_are_valid_inputs_for_the_shipped_catalog(tmp_path):
     create_project(tmp_path)
 
-    inputs = load_inputs(path_to_models=str(tmp_path / "input"))
+    inputs = load_inputs(path_to_input=str(tmp_path / "input"))
 
     assert [s.model_id for s in inputs.similarity] == ["eos1bgt"]
     assert [g.model_id for g in inputs.generators.generators] == ["eos9p57"]
@@ -116,7 +116,7 @@ def test_the_templates_are_valid_inputs_for_the_shipped_catalog(tmp_path):
         "qed",
         "tanimoto",
     ]
-    assert load_seeds(path_to_models=str(tmp_path / "input")) == (
+    assert load_seeds(path_to_input=str(tmp_path / "input")) == (
         "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O",
     )
 
@@ -264,7 +264,7 @@ def test_init_records_the_project_s_folders(here, store_root):
 
     assert result.exit_code == 0, result.output
     assert json.loads((here / "run" / PROJECT_FILE).read_text()) == {
-        "path_to_models": str(here / "run" / "input"),
+        "path_to_input": str(here / "run" / "input"),
         "path_to_runs": str(here / "run" / "runs"),
     }
     assert not store_root.exists()  # fetch makes it

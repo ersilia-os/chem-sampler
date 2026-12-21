@@ -18,7 +18,7 @@ PROJECT_FILE = "chemsampler.json"
 
 #: The folders a project owns, and the key that can move each one. A marker that
 #: leaves a key out gets the folder of this name inside the project.
-FOLDER_KEYS = {"path_to_models": "input", "path_to_runs": "runs"}
+FOLDER_KEYS = {"path_to_input": "input", "path_to_runs": "runs"}
 
 #: Keys of chemsampler 0.1, when models ran from clones and conda environments.
 OLD_KEYS = ("path_to_model_repositories", "path_to_envs")
@@ -72,7 +72,7 @@ class Project:
 
         return cls(
             root=root,
-            input=folder("path_to_models", FOLDER_KEYS["path_to_models"]),
+            input=folder("path_to_input", FOLDER_KEYS["path_to_input"]),
             runs=folder("path_to_runs", FOLDER_KEYS["path_to_runs"]),
         )
 

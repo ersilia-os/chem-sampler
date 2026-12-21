@@ -59,12 +59,12 @@ as absolute paths:
 
 ```json
 {
-  "path_to_models": "/home/you/projects/my-run/input",
+  "path_to_input": "/home/you/projects/my-run/input",
   "path_to_runs": "/home/you/projects/my-run/runs"
 }
 ```
 
-`path_to_models` is the folder with the input CSVs, `path_to_runs` where each run
+`path_to_input` is the folder with the input CSVs, `path_to_runs` where each run
 writes its dated folder. To change one later, edit the file (a relative path there
 is relative to the project folder). The models' images are not the project's:
 see the README. A file of chemsampler 0.1 that also names

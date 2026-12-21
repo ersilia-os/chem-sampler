@@ -63,7 +63,7 @@ def inputs_dir(tmp_path):
 
 
 def _load(inputs_dir, **kwargs):
-    return load_inputs(path_to_models=str(inputs_dir), **kwargs)
+    return load_inputs(path_to_input=str(inputs_dir), **kwargs)
 
 
 # --- the three CSVs -----------------------------------------------------------------
@@ -134,7 +134,7 @@ def test_without_any_source_the_error_lists_the_ways(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
     # the library's own arguments, not the CLI's flags (which are gone)
-    with pytest.raises(ValueError, match="config file.*path_to_models=") as error:
+    with pytest.raises(ValueError, match="config file.*path_to_input=") as error:
         load_inputs()
     assert "--" not in str(error.value)
 
@@ -216,9 +216,9 @@ def test_a_named_folder_never_falls_back_to_the_working_directory(
     assert inputs.similarity == []
 
 
-def test_path_to_models_must_be_a_folder(tmp_path):
+def test_path_to_input_must_be_a_folder(tmp_path):
     with pytest.raises(ValueError, match="the input folder .*nowhere does not exist"):
-        load_inputs(path_to_models=str(tmp_path / "nowhere"))
+        load_inputs(path_to_input=str(tmp_path / "nowhere"))
 
 
 def test_csv_headers_must_be_model_and_version(inputs_dir):
@@ -372,7 +372,7 @@ def test_a_run_takes_one_primary_annotator(inputs_dir):
     with pytest.raises(ValueError, match=message):
         _load(inputs_dir)
     with pytest.raises(ValueError, match=message):  # fetch refuses such lists too
-        plan_fetch(path_to_models=str(inputs_dir))
+        plan_fetch(path_to_input=str(inputs_dir))
 
 
 def test_a_weight_column_is_refused(inputs_dir):
@@ -464,7 +464,7 @@ def test_config_paths_are_relative_to_the_config_file_not_the_cwd(
     )
     path = _write_config(
         config_dir / "config.json",
-        path_to_models="models",
+        path_to_input="models",
         similarity=INLINE["similarity"],
         annotators=INLINE["annotators"],
     )
@@ -476,9 +476,9 @@ def test_config_paths_are_relative_to_the_config_file_not_the_cwd(
 
 
 def test_flags_override_the_config_paths(tmp_path, inputs_dir):
-    path = _write_config(tmp_path / "config.json", path_to_models="nowhere")
+    path = _write_config(tmp_path / "config.json", path_to_input="nowhere")
 
-    inputs = load_inputs(config=path, path_to_models=str(inputs_dir))
+    inputs = load_inputs(config=path, path_to_input=str(inputs_dir))
 
     assert inputs.similarity[0].model_id == "eos8nyg"
 
@@ -486,7 +486,7 @@ def test_flags_override_the_config_paths(tmp_path, inputs_dir):
 def test_an_input_in_both_the_config_and_a_csv_is_rejected(tmp_path, inputs_dir):
     path = _write_config(
         tmp_path / "config.json",
-        path_to_models=str(inputs_dir),
+        path_to_input=str(inputs_dir),
         generators=INLINE["generators"],
     )
 
@@ -498,7 +498,7 @@ def test_an_input_in_both_the_config_and_a_csv_is_rejected(tmp_path, inputs_dir)
     "keys, message",
     [
         ({"colour": 1}, "unknown key"),
-        ({"path_to_models": 3}, "must be a path"),
+        ({"path_to_input": 3}, "must be a path"),
         ({"generators": "eos9taz"}, "list of objects with 'model' and 'version'"),
         ({"generators": ["eos9taz"]}, "list of objects with 'model' and 'version'"),
         ({"generators": [{"model": "eos9taz"}]}, "eos9taz has no version"),
@@ -563,7 +563,7 @@ def test_load_annotators_reads_nothing_else(inputs_dir, hub):
     (inputs_dir / "similarity.csv").unlink()
     (inputs_dir / "generators.csv").unlink()
 
-    specs = load_annotators(path_to_models=str(inputs_dir))
+    specs = load_annotators(path_to_input=str(inputs_dir))
 
     assert [s.annotator_id for s in specs] == ["eos4zfy", "mw", "qed"]
     assert hub == [{"generators": [], "similarity": [], "annotators": ["eos4zfy"]}]
@@ -573,7 +573,7 @@ def test_in_house_annotators_need_nothing_fetched(inputs_dir, store_root):
     rows = [["rdkit", "mw", "", "250", "higher", "primary", ""]]
     _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
 
-    specs = load_annotators(path_to_models=str(inputs_dir))
+    specs = load_annotators(path_to_input=str(inputs_dir))
 
     assert [s.annotator_id for s in specs] == ["mw"]
 
@@ -617,7 +617,7 @@ def test_a_project_of_chemsampler_0_1_is_explained(tmp_path, monkeypatch):
     (root / "chemsampler.json").write_text(
         json.dumps(
             {
-                "path_to_models": "input",
+                "path_to_input": "input",
                 "path_to_model_repositories": "models",
                 "path_to_envs": "envs",
                 "path_to_runs": "runs",
@@ -667,16 +667,16 @@ def test_plan_fetch_lists_each_hub_model_once_at_its_version(
 
 
 def test_plan_fetch_lists_the_rdkit_annotators(inputs_dir):
-    plan = config.plan_fetch(path_to_models=str(inputs_dir))
+    plan = config.plan_fetch(path_to_input=str(inputs_dir))
     assert plan.rdkit_annotators == ("mw", "qed")
 
     rows = [["ersilia", "eos4zfy", "v1", "0.5", "higher", "primary", ""]]
     _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
-    assert config.plan_fetch(path_to_models=str(inputs_dir)).rdkit_annotators == ()
+    assert config.plan_fetch(path_to_input=str(inputs_dir)).rdkit_annotators == ()
 
 
 def test_rdkit_annotators_need_no_environment(inputs_dir):
-    [_, mw, _] = load_inputs(path_to_models=str(inputs_dir)).annotators
+    [_, mw, _] = load_inputs(path_to_input=str(inputs_dir)).annotators
 
     assert mw.annotator.score(["CCO"]) == {"CCO": pytest.approx(46.069, abs=1e-3)}
 

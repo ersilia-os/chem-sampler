@@ -27,13 +27,13 @@ from .schema import (
 )
 
 #: The three model lists. Each comes from its argument (a CSV file), a key of the config
-#: file, or a CSV of the same name in the `path_to_models` folder (or, failing
+#: file, or a CSV of the same name in the `path_to_input` folder (or, failing
 #: all of those, in the working directory). similarity.csv and generators.csv
 #: have the columns `model,version`; annotators.csv those of `schema.REQUIRED_FIELDS`.
 INPUT_NAMES = ("similarity", "generators", "annotators")
 #: The seeds: `smiles.csv`, found the same way, with a single column `smiles`.
 SEED_NAME = "smiles"
-PATH_KEYS = ("path_to_models", "path_to_runs")
+PATH_KEYS = ("path_to_input", "path_to_runs")
 CONFIG_KEYS = (*PATH_KEYS, *INPUT_NAMES)
 
 
@@ -101,7 +101,7 @@ class Inputs:
 
 def load_inputs(
     config: str | None = None,
-    path_to_models: str | None = None,
+    path_to_input: str | None = None,
     *,
     similarity: str | None = None,
     generators: str | None = None,
@@ -113,7 +113,7 @@ def load_inputs(
     Annotators are required, and so is at least one of similarity and
     generators. Each input comes from the first of these that has it: its own
     CSV file (`similarity`, `generators`, `annotators`); the config file's key of
-    that name, or `<path_to_models>/<name>.csv` (both is an error); `<name>.csv`
+    that name, or `<path_to_input>/<name>.csv` (both is an error); `<name>.csv`
     in the working directory, which is looked at only when no folder is named.
 
     Every Hub model is listed with its major version (`v1`). Its image is not
@@ -123,10 +123,10 @@ def load_inputs(
     Parameters
     ----------
     config : str, optional
-        JSON file with the keys `path_to_models`, `path_to_runs`, `similarity`,
+        JSON file with the keys `path_to_input`, `path_to_runs`, `similarity`,
         `generators` and `annotators`. Relative paths in it are resolved against
         the file's folder.
-    path_to_models : str, optional
+    path_to_input : str, optional
         Folder with `similarity.csv`, `generators.csv` and `annotators.csv`.
         Overrides the config file's key.
     similarity, generators, annotators : str, optional
@@ -157,7 +157,7 @@ def load_inputs(
         "generators": generators,
         "annotators": annotators,
     }
-    loaded = _load(INPUT_NAMES, config, path_to_models, files)
+    loaded = _load(INPUT_NAMES, config, path_to_input, files)
     return Inputs(
         generators=loaded["generators"],
         similarity=loaded["similarity"],
@@ -170,7 +170,7 @@ def load_inputs(
 
 def load_annotators(
     config: str | None = None,
-    path_to_models: str | None = None,
+    path_to_input: str | None = None,
     *,
     annotators: str | None = None,
 ) -> list[AnnotatorSpec]:
@@ -185,17 +185,17 @@ def load_annotators(
     list[AnnotatorSpec]
         One spec per annotator, in file order.
     """
-    loaded = _load(("annotators",), config, path_to_models, {"annotators": annotators})
+    loaded = _load(("annotators",), config, path_to_input, {"annotators": annotators})
     return loaded["annotators"]
 
 
-def load_seeds(config: str | None = None, path_to_models: str | None = None):
+def load_seeds(config: str | None = None, path_to_input: str | None = None):
     """
     The seeds in `smiles.csv`, found as `load_inputs` finds it.
 
     Parameters
     ----------
-    config, path_to_models : str, optional
+    config, path_to_input : str, optional
         As in `load_inputs`.
 
     Returns
@@ -209,7 +209,7 @@ def load_seeds(config: str | None = None, path_to_models: str | None = None):
         If `smiles.csv` holds no molecule, one RDKit cannot parse, or the same
         molecule twice.
     """
-    return _read_seed(_locations(config, path_to_models))
+    return _read_seed(_locations(config, path_to_input))
 
 
 def load_annotator(source: str, model: str, version: str | None = None):
@@ -442,7 +442,7 @@ def _find_source(name, flag, data, models_path, read_csv, read_inline, required)
     The contents of one input, from the first place that has it.
 
     In order: its flag; the config file's inline key, or its CSV in the
-    `path_to_models` folder (both is an error); its CSV in the working directory,
+    `path_to_input` folder (both is an error); its CSV in the working directory,
     only when no folder was named. Returns None for an optional input nobody has.
     """
     if flag is not None:
@@ -468,7 +468,7 @@ def _find_source(name, flag, data, models_path, read_csv, read_inline, required)
         raise ValueError(f"{name} is required: write {csv_path}")
     raise ValueError(
         f"{name} is required: pass {name}= a CSV file, add the key '{name}' to the "
-        f"config file, name a folder with {name}.csv in path_to_models=, or have "
+        f"config file, name a folder with {name}.csv in path_to_input=, or have "
         f"{name}.csv in the working directory"
     )
 
@@ -483,7 +483,7 @@ def _annotator_rows(items: list[dict]) -> list[AnnotatorRow]:
 
 
 #: The `Project` attribute that holds each folder, for configs that are project markers.
-_PROJECT_FOLDER = {"path_to_models": "input", "path_to_runs": "runs"}
+_PROJECT_FOLDER = {"path_to_input": "input", "path_to_runs": "runs"}
 
 
 @dataclass(frozen=True)
@@ -496,7 +496,7 @@ class _Locations:
     root: Path | None  # the project root, when the config is a project marker
 
 
-def _locations(config, path_to_models) -> _Locations:
+def _locations(config, path_to_input) -> _Locations:
     """
     Read the config and settle the folders.
 
@@ -530,7 +530,7 @@ def _locations(config, path_to_models) -> _Locations:
             return getattr(project, _PROJECT_FOLDER[key])
         return None
 
-    inputs = folder(path_to_models, "path_to_models")
+    inputs = folder(path_to_input, "path_to_input")
     runs = folder(None, "path_to_runs")
     if root is not None:
         _check_own_folders(root, (inputs, runs))
@@ -601,7 +601,7 @@ def _read_inputs(names, loc: _Locations, files):
         raise ValueError(
             "give at least one of similarity and generators: pass similarity= or "
             "generators= a CSV file, add the key to the config file, name a folder "
-            "with similarity.csv or generators.csv in path_to_models=, or have one "
+            "with similarity.csv or generators.csv in path_to_input=, or have one "
             "in the working directory"
         )
     rows = _find_source(
@@ -629,9 +629,9 @@ def _read_seed(loc: _Locations) -> tuple[str, ...]:
     return seeds or ()
 
 
-def _load(names, config, path_to_models, files) -> dict:
+def _load(names, config, path_to_input, files) -> dict:
     """Read, validate and build the named inputs: file contents, then the catalog."""
-    loc = _locations(config, path_to_models)
+    loc = _locations(config, path_to_input)
     generators, similarity, rows, versions = _read_inputs(names, loc, files)
     seeds = _read_seed(loc) if "generators" in names else ()
 
@@ -659,7 +659,7 @@ def _load(names, config, path_to_models, files) -> dict:
 
 def plan_fetch(
     config: str | None = None,
-    path_to_models: str | None = None,
+    path_to_input: str | None = None,
     *,
     similarity: str | None = None,
     generators: str | None = None,
@@ -676,7 +676,7 @@ def plan_fetch(
     ValueError
         If the inputs are invalid.
     """
-    loc = _locations(config, path_to_models)
+    loc = _locations(config, path_to_input)
     files = {
         "similarity": similarity,
         "generators": generators,
