@@ -313,6 +313,19 @@ def _script(monkeypatch, *steps):
     return steps
 
 
+def test_the_best_candidate_is_the_best_round_not_the_last_one(tmp_path, monkeypatch):
+    # lower is better: round 1 improves on the seed (CCO), round 2 does not
+    root = _generator_project(tmp_path, [MW_LOWER])
+    _script(monkeypatch, "C", "CCCCCC")
+
+    result = _run(root, "--n-rounds", "2")
+
+    assert result.exit_code == 0, result.output
+    assert "Best candidate: C (round 1, score=16.043)" in result.output
+    assert "Round 1: 16.04  (new best)" in result.output
+    assert "Round 2: 86.18\n" in result.output
+
+
 def _generator_project(tmp_path, annotators=(MW_HIGHER,)):
     root = _inputs(tmp_path, list(annotators))
     (root / "input" / "similarity.csv").unlink()  # one model call per round

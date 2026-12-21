@@ -200,18 +200,21 @@ def _report(seeds, summaries, folders, elapsed: float, verbose: bool, run_dir) -
         if summary.empty:
             click.secho(f"No candidates were generated{where}.", fg="yellow")
             continue
-        best = summary.iloc[-1]
+        # the last round that improved: "better" depends on the primary's
+        # direction, which `is_new_best` already applied (the last row is only
+        # the last round's winner)
+        best = summary[summary["is_new_best"].astype(bool)].iloc[-1]
         click.secho(
             f"Best candidate{where}: {best['smiles']} (round {best['round']}, "
             f"score={best['score']})",
             fg="green",
         )
         if not verbose:
-            top = summary.nlargest(min(5, len(summary)), "score")
-            click.secho("Top scores:", fg="cyan")
-            for _, row in top.iterrows():
+            click.secho("Each round's winner:", fg="cyan")
+            for _, row in summary.iterrows():
+                mark = "  (new best)" if bool(row["is_new_best"]) else ""
                 click.secho(
-                    f"  Round {int(row['round'])}: {row['score']:.2f}", fg="cyan"
+                    f"  Round {int(row['round'])}: {row['score']:.4g}{mark}", fg="cyan"
                 )
     if not verbose:
         click.secho(f"Total runtime: {elapsed / 60:.1f} min", fg="cyan")
