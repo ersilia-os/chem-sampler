@@ -35,3 +35,49 @@ def confirm(question: str, refusal: str) -> bool:
     if not can_ask():
         raise ValueError(refusal)
     return click.confirm(question, default=False)
+
+
+def mode_options(command):
+    """
+    `--hpc NAME` and `--local`, for a command that runs models. Without either,
+    the models run on the cluster `hpc.json` names as default (`resolve_mode`).
+    """
+    command = click.option(
+        "--local",
+        is_flag=True,
+        default=False,
+        help="Run the models on this machine instead of a cluster (slow).",
+    )(command)
+    return click.option(
+        "--hpc",
+        metavar="NAME",
+        default=None,
+        help="Cluster profile from hpc.json (default: its `default`; see docs/hpc.md).",
+    )(command)
+
+
+def resolve_mode(hpc: str | None, local: bool) -> str | None:
+    """
+    The cluster profile to use, or None to run here.
+
+    Raises
+    ------
+    ValueError
+        If both `--hpc` and `--local` are given, or no profile is known.
+    """
+    if local:
+        if hpc is not None:
+            raise ValueError("give --hpc NAME or --local, not both")
+        return None
+    if hpc is not None:
+        return hpc
+    from ..hpc.profiles import default_name
+
+    return default_name()
+
+
+#: Said once when a command runs its models here.
+LOCAL_WARNING = (
+    "--local: every model runs on this machine, one after another; this is slow. "
+    "A cluster profile is recommended (docs/hpc.md)."
+)

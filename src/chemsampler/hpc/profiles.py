@@ -5,6 +5,7 @@ They live in `hpc.json` in chemsampler's folder (`$CHEMSAMPLER_HOME`, or
 itself, since it names hosts and nodes:
 
     {
+      "default": "mycluster",
       "mycluster": {
         "ssh": "login.example.org",
         "partition": "cpu",
@@ -14,7 +15,9 @@ itself, since it names hosts and nodes:
       }
     }
 
-Every key is optional. Leave `ssh` out when chemsampler runs where `sbatch` does;
+`default` names the profile used when a command gets neither `--hpc NAME` nor
+`--local`; a file with a single profile needs none. Every key of a profile is
+optional. Leave `ssh` out when chemsampler runs where `sbatch` does;
 inside a cluster job it is never used. `env` (an environment with chemsampler
 that the nodes see) and `driver` (that job's own resources) are for running the
 run itself as a job, `--detach`.
@@ -28,6 +31,12 @@ from ..utils.jsonfile import is_list_of, is_object, is_text, read_object
 
 HPC_FILE = "hpc.json"
 
+#: The top-level key of `hpc.json` that names the profile used by default.
+DEFAULT_KEY = "default"
+
+#: A shipped example to copy and edit.
+EXAMPLE = "docs/hpc.example.json"
+
 #: What each job asks Slurm for; a profile's `models` can change them per model.
 RESOURCES = ("cpus", "mem", "time")
 
@@ -40,6 +49,7 @@ KEYS = (
     "models",
     "env",
     "driver",
+    "sif",
 )
 
 #: What the run's own job (`--detach`) may ask for; unset, the profile's
@@ -67,6 +77,8 @@ class Profile:
     env: str | None = None
     #: The run's own job: any of `DRIVER_KEYS`.
     driver: dict = field(default_factory=dict)
+    #: The folder with the models' SIF images, as the nodes see it.
+    sif: str | None = None
 
     def resources(self, model_id: str) -> dict:
         """`cpus`, `mem` and `time` for one model: its own, else the profile's."""
@@ -90,6 +102,53 @@ def profiles_path() -> Path:
     return store.home() / HPC_FILE
 
 
+def _read_profiles() -> tuple[Path, dict, str | None]:
+    """The file, its profiles by name, and the name its `default` key gives."""
+    path = profiles_path()
+    if not path.is_file():
+        raise ValueError(
+            f"no cluster profile: write {path} (copy {EXAMPLE} from chemsampler "
+            "and see docs/hpc.md), or pass --local to run on this machine (slow)"
+        )
+    data = read_object(path, expected=" of profiles by name")
+    default = data.pop(DEFAULT_KEY, None)
+    if default is not None and not _filled(default):
+        raise ValueError(f"{path}: '{DEFAULT_KEY}' must name a profile")
+    return path, data, default
+
+
+def default_name() -> str:
+    """
+    The profile a command uses without `--hpc NAME` or `--local`: the one
+    `hpc.json` names as `default`, or its only profile.
+
+    Raises
+    ------
+    ValueError
+        If there is no `hpc.json`, or it has several profiles and no default.
+    """
+    path, data, default = _read_profiles()
+    if default is not None:
+        if default not in data:
+            raise ValueError(
+                f"{path}: '{DEFAULT_KEY}' names {default!r}, not a profile"
+            )
+        return default
+    if len(data) == 1:
+        return next(iter(data))
+    known = ", ".join(sorted(data)) or "none"
+    raise ValueError(
+        f"{path} has profiles {known} and no '{DEFAULT_KEY}': add "
+        f'"{DEFAULT_KEY}": "<name>", or pass --hpc NAME (or --local)'
+    )
+
+
+def profile_names() -> tuple[list[str], str | None]:
+    """The profiles `hpc.json` defines and its default, for showing them."""
+    _, data, default = _read_profiles()
+    return sorted(data), default
+
+
 def load_profile(name: str) -> Profile:
     """
     Read one profile from `hpc.json` in chemsampler's folder.
@@ -99,12 +158,7 @@ def load_profile(name: str) -> Profile:
     ValueError
         If the file is missing or malformed, or has no profile of that name.
     """
-    path = profiles_path()
-    if not path.is_file():
-        raise ValueError(
-            f"no cluster profiles yet: write {path} (see docs/hpc.md in chemsampler)"
-        )
-    data = read_object(path, expected=" of profiles by name")
+    path, data, _ = _read_profiles()
     if name not in data:
         known = ", ".join(sorted(data)) or "none"
         raise ValueError(f"{path} has no profile {name!r}; it has: {known}")
@@ -117,7 +171,7 @@ def _parse(name: str, data, where: str) -> Profile:
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
         raise ValueError(f"{where}: unknown key(s) {unknown}; allowed: {list(KEYS)}")
-    for key in ("ssh", "partition", "qos", "env"):
+    for key in ("ssh", "partition", "qos", "env", "sif"):
         if key in data and not _filled(data[key]):
             raise ValueError(f"{where}: '{key}' must be text")
     _check_nodes(data, where)
@@ -162,6 +216,7 @@ def _parse(name: str, data, where: str) -> Profile:
         qos=data.get("qos"),
         env=None if "env" not in data else str(Path(data["env"]).expanduser()),
         driver=driver,
+        sif=None if "sif" not in data else str(Path(data["sif"]).expanduser()),
     )
 
 

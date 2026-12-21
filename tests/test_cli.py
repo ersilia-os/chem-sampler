@@ -86,6 +86,7 @@ def _run(root, *args):
         cli,
         [
             "run",
+            "--local",
             "-p",
             str(root),
             "--seed-smiles",
@@ -173,7 +174,9 @@ def test_run_needs_the_inputs_and_reports_errors_in_red(tmp_path):
 def test_a_run_with_nothing_fetched_says_to_run_fetch(tmp_path):
     root = _inputs(tmp_path, fetched=False)
 
-    result = CliRunner().invoke(cli, ["run", "-p", str(root), "--seed-smiles", "CCO"])
+    result = CliRunner().invoke(
+        cli, ["run", "--local", "-p", str(root), "--seed-smiles", "CCO"]
+    )
 
     assert result.exit_code == 1
     assert "no models fetched yet" in result.output
@@ -185,7 +188,7 @@ def test_a_run_needs_a_seed(tmp_path):
         tmp_path, [QED, ["rdkit", "tanimoto", "", "0.4", "higher", "guard-rail"]]
     )
 
-    result = CliRunner().invoke(cli, ["run", "-p", str(root)])
+    result = CliRunner().invoke(cli, ["run", "--local", "-p", str(root)])
 
     assert result.exit_code == 1
     assert "give a seed: input/smiles.csv" in result.output
@@ -197,7 +200,9 @@ def test_a_run_needs_a_seed(tmp_path):
 def test_seed_smiles_takes_one_smiles(tmp_path, smiles):
     root = _inputs(tmp_path)
 
-    result = CliRunner().invoke(cli, ["run", "-p", str(root), "--seed-smiles", smiles])
+    result = CliRunner().invoke(
+        cli, ["run", "--local", "-p", str(root), "--seed-smiles", smiles]
+    )
 
     assert result.exit_code == 1
     assert "--seed-smiles takes one SMILES" in result.output
@@ -514,7 +519,9 @@ def _seed(root, text):
 
 def _run_from_csv(root, *args):
     """A run that takes its seeds from input/smiles.csv, if anything."""
-    return CliRunner().invoke(cli, ["run", "-p", str(root), "--n-rounds", "1", *args])
+    return CliRunner().invoke(
+        cli, ["run", "--local", "-p", str(root), "--n-rounds", "1", *args]
+    )
 
 
 def _record(root):
@@ -1001,7 +1008,9 @@ def test_a_run_in_a_project_writes_a_dated_round_folder(
     root = _project(tmp_path, store_root)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(cli, ["run", "--seed-smiles", "CCO", "--n-rounds", "1"])
+    result = CliRunner().invoke(
+        cli, ["run", "--local", "--seed-smiles", "CCO", "--n-rounds", "1"]
+    )
 
     assert result.exit_code == 0, result.output
     runs = list((root / "runs").iterdir())
@@ -1018,7 +1027,9 @@ def test_a_run_saves_what_it_resolved_next_to_its_results(
     root = _project(tmp_path, store_root)
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(cli, ["run", "--seed-smiles", "CCO", "--n-rounds", "1"])
+    result = CliRunner().invoke(
+        cli, ["run", "--local", "--seed-smiles", "CCO", "--n-rounds", "1"]
+    )
 
     assert result.exit_code == 0, result.output
     [round_dir] = list((root / "runs").iterdir())
@@ -1042,7 +1053,7 @@ def test_a_run_saves_what_it_resolved_next_to_its_results(
 def test_two_runs_in_a_row_get_separate_folders(tmp_path, store_root, monkeypatch):
     root = _project(tmp_path, store_root)
     monkeypatch.chdir(root)
-    command = ["run", "--seed-smiles", "CCO", "--n-rounds", "1"]
+    command = ["run", "--local", "--seed-smiles", "CCO", "--n-rounds", "1"]
 
     first = CliRunner().invoke(cli, command)
     second = CliRunner().invoke(cli, command)
@@ -1059,7 +1070,7 @@ def test_a_model_without_a_built_environment_says_to_run_fetch(
     )  # eos8nyg: no clone, no env
     monkeypatch.chdir(root)
 
-    result = CliRunner().invoke(cli, ["run", "--seed-smiles", "CCO"])
+    result = CliRunner().invoke(cli, ["run", "--local", "--seed-smiles", "CCO"])
 
     assert result.exit_code == 1
     assert "chemsampler fetch" in result.output
@@ -1368,7 +1379,7 @@ def test_fetch_does_not_touch_the_store_when_the_inputs_are_wrong(
 #: What each command needs besides the project to succeed here (fakes, rdkit).
 NEEDS_A_PROJECT = {
     "fetch": ["-f"],
-    "run": ["--seed-smiles", "CCO", "--n-rounds", "1"],
+    "run": ["--local", "--seed-smiles", "CCO", "--n-rounds", "1"],
     "annotate": ["--smiles", "CCO"],
 }
 

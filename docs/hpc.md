@@ -1,7 +1,9 @@
 # Running on a Slurm cluster
 
-`chemsampler run --hpc NAME` runs every model of a run as a Slurm job. Without
-`--hpc`, models run on the machine you are on, one after another.
+`chemsampler run` runs every model of a run as a Slurm job, on the cluster your
+`hpc.json` names as `default` (or another with `--hpc NAME`). With `--local`,
+models run on the machine you are on, one after another: supported, but slow.
+Without an `hpc.json`, a command stops and says to write one or pass `--local`.
 
 ## What a round does
 
@@ -30,7 +32,10 @@ are slow; fast models can finish sooner locally.
 
 `hpc.json` maps profile names to clusters. It lives in the store, chemsampler's one
 folder (`$CHEMSAMPLER_HOME`, or `~/.chemsampler`), beside `models/` and `envs/`:
-it is yours, not part of a project or of chemsampler. Every key is optional.
+it is yours, not part of a project or of chemsampler. Copy
+[`hpc.example.json`](hpc.example.json) there and edit it. The top-level key
+`default` names the profile used without `--hpc` (a file with one profile needs
+none). Every key of a profile is optional.
 
 | Key | What it does |
 |---|---|
@@ -41,10 +46,12 @@ it is yours, not part of a project or of chemsampler. Every key is optional.
 | `cpus` | `--cpus-per-task` (default 1). The thread limits of the job (`OMP_NUM_THREADS` and others) follow it. |
 | `mem`, `time` | `--mem` and `--time`, as sbatch takes them (`"8G"`, `"01:00:00"`). |
 | `models` | Resources per model, e.g. `{"eos8nyg": {"mem": "16G"}, "qed": {"cpus": 1}}`. |
+| `sif` | The folder with the models' SIF images, at a path the nodes see. |
 | `env` | For `--detach`: an environment with chemsampler, at a path the nodes see. |
 | `driver` | For `--detach`: the run's own job, any of `partition`, `qos`, `nodes`, `cpus`, `mem`, `time`. By default the profile's partition, QoS, nodes and `time`, 1 CPU and `2G`; give it a `time` long enough for a whole run. |
 
-Several profiles can live in the same file; pick one per run with `--hpc NAME`.
+Several profiles can live in the same file; `default` is used unless a run says
+`--hpc NAME`.
 Inside a cluster job `ssh` is never used, so the same profile serves the machine
 you start from and the run's own job.
 

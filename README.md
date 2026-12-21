@@ -128,8 +128,8 @@ picks its winner, and the Python API, in [docs/python.md](docs/python.md).
 
 ## Running on a cluster
 
-`chemsampler run --hpc NAME` sends every model of a round to a Slurm cluster as its
-own job: the similarity and generative models side by side, then, once their
+`chemsampler run` sends every model of a round to a Slurm cluster as its own job
+(`--local` runs them here instead: supported, but slow): the similarity and generative models side by side, then, once their
 candidates are put together, one job per annotator (`mw`, `qed` and `tanimoto`
 included). The terminal waits, checking every 10 s (every 60 s once a step passes
 5 minutes), and says how many jobs are pending, running and done; each round is
@@ -137,11 +137,8 @@ ranked as a local run would rank it. Ctrl-C cancels the run's jobs and keeps the
 rounds already finished.
 
 The cluster is described once, in `hpc.json` in the store, never in a project:
-
-```json
-{"mycluster": {"ssh": "login.example.org", "partition": "cpu",
-               "nodes": ["node01", "node02"], "cpus": 4, "mem": "8G", "time": "01:00:00"}}
-```
+copy [docs/hpc.example.json](docs/hpc.example.json) and edit it. Its `default`
+key names the profile used unless a command says `--hpc NAME`.
 
 The project and the store must be on a filesystem the nodes share, at the same
 paths (set `CHEMSAMPLER_HOME` there); start long runs inside `tmux`. Or add
@@ -167,10 +164,11 @@ leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
 chemsampler fetch eos9p57,eos8nyg rdkit -f      # set the project's samplers (live) and fetch them
 chemsampler fetch eos9p57@v1.0.0 eos8nyg rdkit   # a given release of eos9p57
 chemsampler fetch                                # everything input/*.csv lists, after asking
-chemsampler run -p my-run                        # from outside the project
+chemsampler run -p my-run                        # from outside the project, on the default cluster
 chemsampler run --seed-smiles "CCO"              # one seed instead of input/smiles.csv
-chemsampler run --hpc mycluster                  # models as Slurm jobs
-chemsampler run --hpc mycluster --detach         # the run is a job too
+chemsampler run --hpc othercluster              # another profile of hpc.json
+chemsampler run --local                          # every model on this machine (slow)
+chemsampler run --detach                         # the run is a job too
 chemsampler resume                               # continue the latest run where it stopped
 chemsampler annotate --smiles "CCO"
 chemsampler annotate --source rdkit --model mw --smiles "CCO"   # one model, no project needed

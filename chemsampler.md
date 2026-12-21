@@ -233,10 +233,11 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    command):
    - `--n-rounds` (default 5)
    - `--tolerance` (default 0.0)
-   - `--hpc NAME` (default: none, the run stays on this machine). It runs every
-     model as a Slurm job using a profile from `hpc.json` in the store (see
-     `docs/hpc.md`). Mention it only if the user has a cluster profile. Its
-     queue waits make it worth it only for slow models; that is the user's call.
+   - Where the models run: by default as Slurm jobs on the profile `hpc.json`
+     (in the store) names as `default`; `--hpc NAME` picks another; `--local`
+     runs them on this machine, which is slow and only for small tests (see
+     `docs/hpc.md`). Without an `hpc.json` the run stops: write one from
+     `docs/hpc.example.json`, or pass `--local`.
      With `--detach` the run itself becomes a job (the profile needs `env`):
      the command returns at once and the run is followed in its `run.log`.
 

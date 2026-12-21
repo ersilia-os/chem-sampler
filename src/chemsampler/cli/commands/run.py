@@ -5,7 +5,7 @@ import sys
 import click
 
 from ..create_cli import chemsampler_cli
-from ..options import project_option
+from ..options import LOCAL_WARNING, mode_options, project_option, resolve_mode
 
 
 def _chemsampler_version() -> str:
@@ -143,7 +143,7 @@ def detach_run(inputs, record: dict, run_dir, project_root, input_dir=None) -> N
     hpc = record["run"]["hpc"]
     if hpc is None:
         click.secho(
-            "--detach sends the run to a cluster as a job: it needs --hpc NAME",
+            "--detach sends the run to a cluster as a job: not with --local",
             fg="red",
         )
         sys.exit(1)
@@ -208,17 +208,12 @@ def _report(seeds, summaries, folders, elapsed: float, verbose: bool, run_dir) -
     type=float,
     help="How much a round must improve on the best to count.",
 )
-@click.option(
-    "--hpc",
-    metavar="NAME",
-    default=None,
-    help="Run the models as Slurm jobs with this cluster profile (see docs/hpc.md).",
-)
+@mode_options
 @click.option(
     "--detach",
     is_flag=True,
     default=False,
-    help="With --hpc: make the run itself a cluster job and return.",
+    help="Make the run itself a cluster job and return (not with --local).",
 )
 @click.option(
     "--verbose",
@@ -232,6 +227,7 @@ def run_cmd(
     n_rounds: int,
     tolerance: float,
     hpc: str | None,
+    local: bool,
     detach: bool,
     verbose: bool,
 ) -> None:
@@ -246,9 +242,12 @@ def run_cmd(
     try:
         root = locate_project(path)
         inputs = load_inputs(str(root / PROJECT_FILE))
+        hpc = resolve_mode(hpc, local)
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
         sys.exit(1)
+    if hpc is None:
+        click.secho(LOCAL_WARNING, fg="yellow")
     seeds = inputs.seeds
     if seed_smiles is not None:
         from rdkit import Chem

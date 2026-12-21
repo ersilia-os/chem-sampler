@@ -14,9 +14,8 @@ _PLACEHOLDER = "/path/to/.chemsampler"
 def store_cmd() -> None:
     """Show the store (models, environments, cluster profiles) and how to move it."""
     from ... import store
-    from ...hpc.profiles import HPC_FILE
+    from ...hpc.profiles import HPC_FILE, profile_names
     from ...hub.envs import is_complete
-    from ...utils.jsonfile import read_object
 
     try:
         shared = store.resolve()
@@ -38,12 +37,15 @@ def store_cmd() -> None:
         envs = [p.name for p in _paths(shared.envs) if is_complete(p)]
         click.echo(f"  models/    {_listing(models)}")
         click.echo(f"  envs/      {_listing(envs)}")
-        hpc = shared.root / HPC_FILE
-        if not hpc.is_file():
-            profiles = "none"
+        if not (shared.root / HPC_FILE).is_file():
+            profiles = "none (commands need --local)"
         else:
             try:
-                profiles = ", ".join(sorted(read_object(hpc))) or "none"
+                names, default = profile_names()
+                profiles = ", ".join(
+                    f"{n} (default)" if n == default else n for n in names
+                )
+                profiles = profiles or "none"
             except ValueError as e:
                 profiles = f"malformed: {e}"
         click.echo(f"  {HPC_FILE}   profiles: {profiles}")

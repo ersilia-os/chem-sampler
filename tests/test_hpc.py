@@ -11,9 +11,10 @@ from click.testing import CliRunner
 
 from chemsampler import config
 from chemsampler.cli import cli
+from chemsampler.cli.options import resolve_mode
 from chemsampler.hpc import executor as executor_module
 from chemsampler.hpc.jobs import Job
-from chemsampler.hpc.profiles import Profile, load_profile
+from chemsampler.hpc.profiles import Profile, default_name, load_profile
 from chemsampler.hpc.slurm import (
     DONE,
     FAILED,
@@ -593,10 +594,10 @@ def test_a_new_run_whose_job_is_refused_leaves_no_folder(
 
 
 def test_detaching_needs_a_cluster_and_an_env(project, cluster, store_root):
-    without_hpc = _run(project, "--detach")
+    without_hpc = _run(project, "--local", "--detach")
     without_env = _run(project, "--hpc", "test", "--detach")
 
-    assert without_hpc.exit_code == 1 and "it needs --hpc NAME" in without_hpc.output
+    assert without_hpc.exit_code == 1 and "not with --local" in without_hpc.output
     assert without_env.exit_code == 1 and "has no 'env'" in without_env.output
     assert cluster.argvs == [] and not list((project / "runs").iterdir())
 
@@ -638,7 +639,7 @@ def test_a_tanimoto_annotator_is_a_job_given_the_seed_with_local_values(
         "rdkit,tanimoto,,0-1,range,guard-rail\n"
     )
 
-    local = _run(project)
+    local = _run(project, "--local")
     result = _run(project, "--hpc", "test")
 
     assert local.exit_code == 0 and result.exit_code == 0, result.output
@@ -701,6 +702,50 @@ def test_a_profile_gives_each_model_its_own_resources(store_root):
 def test_without_a_profiles_file_it_says_where_to_write_one(store_root):
     with pytest.raises(ValueError, match=f"write {store_root / 'hpc.json'}"):
         load_profile("c")
+    with pytest.raises(ValueError, match="or pass --local"):
+        resolve_mode(None, local=False)
+
+
+@pytest.mark.parametrize(
+    "profiles, expected",
+    [
+        ({"only": {}}, "only"),
+        ({"default": "b", "a": {}, "b": {}}, "b"),
+    ],
+)
+def test_the_default_profile_is_named_or_the_only_one(store_root, profiles, expected):
+    _write_profiles(store_root, profiles)
+
+    assert default_name() == expected
+    assert resolve_mode(None, local=False) == expected
+    assert resolve_mode("other", local=False) == "other"
+    assert resolve_mode(None, local=True) is None
+
+
+@pytest.mark.parametrize(
+    "profiles, message",
+    [
+        ({"a": {}, "b": {}}, "no 'default'"),
+        ({"default": "c", "a": {}}, "names 'c', not a profile"),
+        ({"default": 3, "a": {}}, "must name a profile"),
+    ],
+)
+def test_an_unclear_default_is_explained(store_root, profiles, message):
+    _write_profiles(store_root, profiles)
+
+    with pytest.raises(ValueError, match=message):
+        default_name()
+
+
+def test_hpc_and_local_together_are_refused():
+    with pytest.raises(ValueError, match="not both"):
+        resolve_mode("a", local=True)
+
+
+def test_a_profile_names_its_sif_folder(store_root):
+    _write_profiles(store_root, {"c": {"sif": "~/sif"}})
+
+    assert load_profile("c").sif == str(Path("~/sif").expanduser())
 
 
 @pytest.mark.parametrize(
