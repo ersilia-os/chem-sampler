@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import sys
 
 import click
@@ -15,7 +16,8 @@ _PLACEHOLDER = "/path/to/.chemsampler"
 @click.option(
     "--check",
     is_flag=True,
-    help="Check a cluster profile over ssh (Slurm, account, nodes, folders); no jobs.",
+    help="Check a cluster profile over ssh (Slurm, account, nodes, folders) and "
+    "list run folders left in its work folder; no jobs.",
 )
 @click.option(
     "--hpc",
@@ -182,8 +184,51 @@ def _check(hpc: str | None) -> int:
     click.echo(
         f"  {len(images)} image(s) in {profile.sif}; jobs' files in {profile.work}"
     )
+    _leftovers(cluster, profile.work)
     click.secho(f"Profile {name!r} is ready.", fg="green")
     return 0
+
+
+#: Lines `_leftovers` prints at most.
+_SHOWN = 10
+
+
+def _leftovers(cluster, work: str) -> None:
+    """
+    List the folders left in `work`: runs' (`<project>/<run>`) and fetches'
+    (`.fetch/<stamp>`), with their date and size. Finished runs and fetches
+    delete their own, so these are stopped or failed ones, or ones still going.
+    """
+    script = (
+        f"cd {shlex.quote(work)} 2>/dev/null || exit 0\n"
+        "for d in */*/ .fetch/*/; do\n"
+        '  [ -d "$d" ] || continue\n'
+        '  printf "%s\\t%s\\t%s\\n" "$(date -r "$d" +%F)" '
+        '"$(du -sk "$d" | cut -f1)" "${d%/}"\n'
+        "done\n"
+    )
+    try:
+        text = cluster.shell(script)
+    except RuntimeError as e:
+        click.secho(f"  Could not list the folders in {work}: {e}", fg="yellow")
+        return
+    found = sorted(
+        line.split("\t") for line in text.splitlines() if line.count("\t") == 2
+    )
+    if not found:
+        click.echo(f"  No run folders left in {work}.")
+        return
+    total = sum(int(kb) for _, kb, _ in found if kb.isdigit()) / 1024
+    click.echo(f"  {len(found)} folder(s) left in {work} ({total:.1f} MB):")
+    for day, kb, folder in found[:_SHOWN]:
+        size = int(kb) / 1024 if kb.isdigit() else 0.0
+        click.echo(f"    {day}  {size:6.1f} MB  {folder}")
+    if len(found) > _SHOWN:
+        click.echo(f"    ...and {len(found) - _SHOWN} more")
+    click.echo(
+        "  Finished runs delete their own: these were stopped, failed or are still "
+        "going. Finish one with `chemsampler resume <id>`, or delete it by hand."
+    )
 
 
 #: What `--local` runs need here: singularity runs the images; fetch downloads

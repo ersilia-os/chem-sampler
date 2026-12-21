@@ -62,9 +62,27 @@ def set_status(run_dir, record: dict, status: str) -> None:
     write_record(run_dir, record)
 
 
+def list_runs(runs_dir) -> list[Path]:
+    """
+    The runs in `runs_dir`, oldest first: by the time in their names, then, for
+    runs started in the same second, by when their copy of the inputs was made.
+    """
+    folder = Path(runs_dir)
+    if not folder.is_dir():
+        return []
+
+    def started(path: Path):
+        copy = path / INPUT_FOLDER
+        return path.name[:19], copy.stat().st_mtime_ns if copy.exists() else 0
+
+    found = [p for p in folder.iterdir() if (p / RECORD_FILE).is_file()]
+    return sorted(found, key=started)
+
+
 def find_run(runs_dir, name: str | None = None) -> Path:
     """
-    A run's folder: `name` as a path or as a folder of `runs_dir`, or the latest run.
+    A run's folder: `name` as a path, as a folder of `runs_dir` or as a run's id
+    (`a3f9c2`, the end of its folder's name), or the latest run.
 
     Raises
     ------
@@ -73,16 +91,29 @@ def find_run(runs_dir, name: str | None = None) -> Path:
     """
     folder = Path(runs_dir)
     if name is None:
-        runs = []
-        if folder.is_dir():
-            runs = sorted(p for p in folder.iterdir() if (p / RECORD_FILE).is_file())
+        runs = list_runs(folder)
         if not runs:
             raise ValueError(f"no runs in {folder} yet")
-        return runs[-1]  # the folders are named by the time they started
+        return runs[-1]
     for path in (Path(name), folder / name):
         if (path / RECORD_FILE).is_file():
             return Path(os.path.abspath(path))
-    raise ValueError(f"{name} is not a run (no {RECORD_FILE} in it, nor in {folder})")
+    if folder.is_dir() and name and "/" not in name:
+        found = sorted(
+            p
+            for p in folder.iterdir()
+            if p.name.endswith(f"_{name}") and (p / RECORD_FILE).is_file()
+        )
+        if len(found) == 1:
+            return Path(os.path.abspath(found[0]))
+        if found:
+            raise ValueError(
+                f"{name} is the id of several runs: " + ", ".join(p.name for p in found)
+            )
+    raise ValueError(
+        f"{name} is not a run (no {RECORD_FILE} in it, nor in {folder}, and no "
+        "run there has that id)"
+    )
 
 
 def take_lock(run_dir, job_alive=None) -> None:

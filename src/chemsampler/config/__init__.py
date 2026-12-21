@@ -3,6 +3,7 @@
 import csv
 import datetime
 import math
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -86,17 +87,18 @@ class Inputs:
         }
 
     def new_run_dir(self) -> Path | None:
-        """A fresh, dated folder under `runs/` for one run's results."""
+        """
+        A fresh folder under `runs/` for one run's results, named by when it
+        started and a random id: `2026-12-21_14-54-46_a3f9c2`.
+        """
         if self.runs_dir is None:
             return None
         # Local time: the folder name is read by whoever started the run.
         stamp = datetime.datetime.now().astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-        folder = Path(self.runs_dir) / stamp
-        suffix = 2
-        while folder.exists():
-            folder = Path(self.runs_dir) / f"{stamp}_{suffix}"
-            suffix += 1
-        return folder
+        while True:
+            folder = Path(self.runs_dir) / f"{stamp}_{secrets.token_hex(3)}"
+            if not folder.exists():
+                return folder
 
 
 def load_inputs(

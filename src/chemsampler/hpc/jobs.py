@@ -48,9 +48,17 @@ class Job:
 
     @property
     def name(self) -> str:
-        """The Slurm job name, model first (`squeue` shows 8 characters): `eos9p57-r1`."""
-        found = re.search(r"Round (\d+)", self.stage)
-        return self.model_id if found is None else f"{self.model_id}-r{found.group(1)}"
+        """
+        The Slurm job name: the seed's number and the model id without `eos`,
+        `s1-9p57`, short enough for `squeue`'s 8 characters. A job of no seed
+        (fetch) is the model alone: `9p57`.
+        """
+        model = self.model_id.removeprefix("eos")
+        for part in reversed(self.folder.parts):
+            found = re.fullmatch(r"seed(\d+)", part)
+            if found:
+                return f"s{int(found.group(1))}-{model}"
+        return model
 
     def record(self) -> dict:
         """What `jobs.json` keeps about the job."""

@@ -476,15 +476,18 @@ class SlurmExecutor:
         os.replace(path.with_suffix(".partial"), path)
 
 
-def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
+def prepare(
+    name: str, inputs, run_dir, project: str, *, say=click.echo
+) -> SlurmExecutor:
     """
     Load profile `name` and check, before any job is sent, that this run can go
     to the cluster: the profile names `sif` and `work`, an image for every Hub
     model is in `sif`, and Slurm, singularity, the account, partition and nodes
     are there. RDKit annotators need nothing: they run here.
 
-    The run's jobs go to `<work>/<project>/<run>` on the cluster. The images'
-    records are kept as `executor.images`, by model id.
+    The run's jobs go to `<work>/<project>/<run>` on the cluster, `project`
+    being the project's name and `<run>` the run folder's (unique: it ends in
+    the run's id). The images' records are kept as `executor.images`, by model id.
 
     Raises
     ------
@@ -505,7 +508,7 @@ def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
                 "(see docs/config.md)"
             )
     run_dir = Path(run_dir).absolute()
-    there = posixpath.join(profile.work or "", run_dir.parent.parent.name, run_dir.name)
+    there = posixpath.join(profile.work or "", project, run_dir.name)
     cluster = Cluster(profile)
     if not problems:
         try:

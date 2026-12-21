@@ -124,7 +124,28 @@ def test_check_says_a_ready_profile_is_ready(store_root, tmp_path, monkeypatch):
     assert "Checking profile 'lab' on this machine" in result.output
     assert "1 image(s) in" in result.output
     assert "Profile 'lab' is ready." in result.output
+    assert "No run folders left" in result.output
     assert work.is_dir()  # made, as a run would
+
+
+def test_check_lists_the_folders_runs_left_in_work(store_root, tmp_path, monkeypatch):
+    sif, work = tmp_path / "cluster" / "sif", tmp_path / "cluster" / "work"
+    make_image(sif, "eos9p57")
+    for left in ("proj/2026-12-21_14-20-03_7c01de", ".fetch/2026-12-21_15-00-00"):
+        (work / left).mkdir(parents=True)
+        (work / left / "job.sh").write_text("x" * 4096)
+    (work / "empty-project").mkdir()  # a project folder alone is not listed
+    write_profiles(store_root, {"lab": {"sif": str(sif), "work": str(work)}})
+    monkeypatch.setenv("PATH", f"{_fake_cluster(tmp_path)}:{os.environ['PATH']}")
+
+    result = _config("--check")
+
+    assert result.exit_code == 0, result.output
+    assert f"2 folder(s) left in {work}" in result.output
+    assert "proj/2026-12-21_14-20-03_7c01de" in result.output
+    assert ".fetch/2026-12-21_15-00-00" in result.output
+    assert "empty-project" not in result.output
+    assert "Profile 'lab' is ready." in result.output
 
 
 def test_check_lists_each_problem(store_root, tmp_path, monkeypatch):

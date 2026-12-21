@@ -216,6 +216,8 @@ def test_a_run_records_how_it_was_launched(tmp_path):
     # the models are still there, with their versions
     assert saved["similarity"] == [{"model": "eos8nyg", "version": "v1"}]
     assert saved["run"] == {
+        "id": _run_dir(root).name.rsplit("_", 1)[-1],
+        "project": root.name,
         "chemsampler_version": importlib.metadata.version("chemsampler"),
         "seeds": ["CCO"],
         "n_rounds": 1,
@@ -369,16 +371,16 @@ def test_a_stopped_run_resumes_to_what_an_uninterrupted_run_gives(
     stopped = _three_rounds(root)
 
     assert stopped.exit_code == 0, stopped.output
-    name = _run_dir(root).name
-    assert f"Continue it with `chemsampler resume {name}`" in stopped.output
+    run_id = _run_dir(root).name.rsplit("_", 1)[-1]
+    assert f"Continue it with `chemsampler resume {run_id}`" in stopped.output
     assert _status(root) == "stopped"
     assert not (_run_dir(root) / "run.lock").exists()
     left = _script(monkeypatch, HEAVIER[2])
 
-    resumed = _resume(root)
+    resumed = _resume(root, run_id)
 
     assert resumed.exit_code == 0, resumed.output
-    assert f"Resuming {name} (stopped)." in resumed.output
+    assert f"Resuming {_run_dir(root).name} (stopped)." in resumed.output
     assert left == []  # only round 3 ran a model
     assert _status(root) == "finished"
     _same_results(_run_dir(whole), _run_dir(root))
@@ -1022,7 +1024,9 @@ def test_a_run_in_a_project_writes_a_dated_round_folder(
     assert result.exit_code == 0, result.output
     runs = list((root / "runs").iterdir())
     assert len(runs) == 1
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", runs[0].name)
+    assert re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[0-9a-f]{6}", runs[0].name
+    )
     assert (runs[0] / "seed1" / "summary.csv").exists() and (
         runs[0] / "seed1" / "round1.csv"
     ).exists()

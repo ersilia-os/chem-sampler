@@ -1,6 +1,7 @@
 import json
 import socket
 import subprocess
+import time
 
 import pytest
 
@@ -76,6 +77,31 @@ def test_the_latest_run_or_a_named_one_is_found(tmp_path):
     )
     with pytest.raises(ValueError, match="notes is not a run"):
         runs.find_run(tmp_path, "notes")
+
+
+def test_runs_started_in_the_same_second_are_in_the_order_they_started(tmp_path):
+    for name in ("2026-11-01_10-00-00_ffffff", "2026-11-01_10-00-00_000000"):
+        (tmp_path / name / runs.INPUT_FOLDER).mkdir(parents=True)
+        (tmp_path / name / runs.RECORD_FILE).write_text("{}")
+        time.sleep(0.01)
+
+    assert [p.name[-6:] for p in runs.list_runs(tmp_path)] == ["ffffff", "000000"]
+    assert runs.find_run(tmp_path).name.endswith("000000")
+
+
+def test_a_run_is_found_by_its_id(tmp_path):
+    for name in ("2026-11-01_10-00-00_a3f9c2", "2026-11-02_09-00-00_7c01de"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / runs.RECORD_FILE).write_text("{}")
+    (tmp_path / "2026-11-03_09-00-00_7c01de").mkdir()  # no record: not a run
+
+    assert runs.find_run(tmp_path, "a3f9c2").name == "2026-11-01_10-00-00_a3f9c2"
+    assert runs.find_run(tmp_path, "7c01de").name == "2026-11-02_09-00-00_7c01de"
+    with pytest.raises(ValueError, match="no run there has that id"):
+        runs.find_run(tmp_path, "ffffff")
+    (tmp_path / "2026-11-03_09-00-00_7c01de" / runs.RECORD_FILE).write_text("{}")
+    with pytest.raises(ValueError, match="the id of several runs"):
+        runs.find_run(tmp_path, "7c01de")
 
 
 def test_seed_folders_are_numbered_so_that_they_sort_in_order(tmp_path):

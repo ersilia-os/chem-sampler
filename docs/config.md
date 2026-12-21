@@ -85,7 +85,7 @@ Each profile:
 | `mem`, `time` | `--mem` and `--time`, as Slurm takes them (`"8G"`, `"01:00:00"`). |
 | `models` | Resources per model, e.g. `{"eos8nyg": {"mem": "16G", "cpus": 4}}`. |
 | `sif` | **Needed.** The folder with the models' SIF images, on the cluster (an absolute path). `chemsampler fetch` fills it, one job per image. It can be shared by every project and every user of the cluster. |
-| `work` | **Needed.** A folder on the cluster (an absolute path) for the jobs' files. Each run uses `<work>/<project>/<run>/`, made when the run starts and deleted when it finishes; a run that stops leaves its folder for a look, until `resume` finishes it. Fetches use `<work>/.fetch/`. |
+| `work` | **Needed.** A folder on the cluster (an absolute path) for the jobs' files. Each run uses `<work>/<project>/<run>/` (the project's folder name and the run folder's name, which ends in the run's id), made when the run starts and deleted when it finishes; a run that stops leaves its folder for a look, until `resume` finishes it. Fetches use `<work>/.fetch/`. |
 
 The `hpc.json` of earlier versions is no longer read: rename it `config.json`
 and put its profiles under `clusters`. Profile keys `mount`, `env` and `driver`
@@ -93,7 +93,10 @@ are refused.
 
 `chemsampler config --check [--hpc NAME]` runs the checks of the next section
 over ssh, without sending a job, makes `work` if it is missing, and counts the
-images in `sif`. `chemsampler config --check --local` checks this machine
+images in `sif`. It also lists the folders left in `work` (`<project>/<run>`
+and `.fetch/<stamp>`), with their date and size: finished runs and fetches
+delete their own, so these are runs that stopped or failed, or are still going.
+Finish one with `chemsampler resume <id>`, or delete it by hand. `chemsampler config --check --local` checks this machine
 instead: `singularity` (Apptainer provides it), `curl` and `sha256sum`, and the
 local `sif` folder (made if missing).
 
@@ -124,8 +127,9 @@ seed's folder:
 - `jobs/<NN>-round<r>-<step>/<model>/`: the job's `input.csv`, `job.sh`, and,
   copied back, `output.csv` and Slurm's `slurm.out` and `slurm.err`.
 
-Jobs are named `<model>-r<round>` (e.g. `eos9p57-r1`), so `squeue -u $USER` shows
-which model and round each one is. The run checks its jobs every 10 s during the
+Jobs are named `s<seed>-<model>`, the model id without `eos` (e.g. `s1-9p57`),
+so `squeue -u $USER` shows which seed and model each one is in its 8 characters;
+the job's folder names its round. The run checks its jobs every 10 s during the
 first 5 minutes of a step (most jobs take seconds), then every 60 s. Each check,
 copy and submission is one `ssh` call; at most four run at once. An `ssh`
 `ControlMaster` in `~/.ssh/config` makes them almost free.
@@ -153,7 +157,8 @@ Every round is saved as soon as it is ranked, so a stopped run is never lost:
 
 ## Resuming a run
 
-`chemsampler resume [RUN]` (the latest run by default) continues a run with the
+`chemsampler resume [RUN]` (the latest run by default; RUN is the run's folder
+or its id, `a3f9c2`) continues a run with the
 inputs and options it started with, including its profile:
 
 - The rounds it finished are read back from their `round<n>.csv`; no job is sent

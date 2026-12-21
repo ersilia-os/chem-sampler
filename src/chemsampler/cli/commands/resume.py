@@ -15,7 +15,10 @@ _REMOVED_OPTIONS = ("tanimoto_cutoff", "original_seed_smiles")
 @project_option
 @click.argument("run", required=False)
 def resume_cmd(path: str | None, run: str | None) -> None:
-    """Continue a stopped run from the rounds it finished (default: the latest run)."""
+    """
+    Continue a stopped run from the rounds it finished: RUN is its folder or its
+    id (`a3f9c2`); the latest run by default.
+    """
     from ... import runs
     from ...config import load_inputs
     from ...project import PROJECT_FILE, Project, locate_project
@@ -60,6 +63,7 @@ def resume_cmd(path: str | None, run: str | None) -> None:
             )
         if not record["run"]["verbose"]:
             logger.set_quiet_mode(True)
+        record["run"].setdefault("project", root.name)  # runs before run ids
         # the inputs as the run found them, not as the project has them now
         inputs = load_inputs(
             str(root / PROJECT_FILE),

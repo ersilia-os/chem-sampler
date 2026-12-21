@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from click.testing import CliRunner
 
-from chemsampler import config
+from chemsampler import config, runs
 from chemsampler.cli import cli
 from chemsampler.cli.options import resolve_mode
 from chemsampler.hpc import executor as executor_module
@@ -175,7 +175,7 @@ def _run(root, *args):
 
 
 def _runs(root):
-    return sorted((root / "runs").iterdir())
+    return runs.list_runs(root / "runs")
 
 
 # --- a whole run on the "cluster" --------------------------------------------------------
@@ -525,6 +525,28 @@ def test_problems_found_before_the_run_are_listed_and_nothing_is_sent(project, c
     [(sif, there)] = cluster.preflights  # the images; the run's folder there
     assert Path(sif).name == "sif"
     assert Path(there).parent == project.parent / "cluster" / "work" / "proj"
+
+
+def test_the_cluster_folder_is_named_after_the_project_and_the_run(
+    project, cluster, tmp_path
+):
+    # results kept outside the project: the folder above runs/ is not its name
+    (project / "chemsampler.json").write_text(
+        json.dumps(
+            {"path_to_input": "input", "path_to_runs": str(tmp_path / "out" / "runs")}
+        )
+    )
+
+    result = _run(project, "--hpc", "test", "--n-rounds", "1")
+
+    assert result.exit_code == 0, result.output
+    [run_dir] = (tmp_path / "out" / "runs").iterdir()
+    [(_, there)] = cluster.preflights
+    assert Path(there) == tmp_path / "cluster" / "work" / "proj" / run_dir.name
+    names = {
+        a.split("=", 1)[1] for argv in cluster.argvs for a in argv if "job-name" in a
+    }
+    assert "s1-9taz" in names and all(n.startswith("s1-") for n in names)
 
 
 def test_a_cluster_run_needs_every_image_in_the_profile_s_folder(

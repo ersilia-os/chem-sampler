@@ -46,8 +46,9 @@ my-run/                       ~/.chemsampler/        chemsampler's folder ($CHEM
 
 `init` writes the project's two folders to its `chemsampler.json`; the other
 commands need only the project. They work anywhere
-inside it, or on any project with `-p PATH`. Each run writes a dated folder under
-`runs/` with an `inputs.json` of the models and the options it ran with, and one
+inside it, or on any project with `-p PATH`. Each run writes a folder under
+`runs/`, named by when it started and a short id (`2026-12-21_14-54-46_a3f9c2`),
+with an `inputs.json` of the models and the options it ran with, and one
 folder per seed (`seed1/`, `seed2/`, ...: the seeds are climbed one after
 another) with its `summary.csv` and one `round<n>.csv` per round. `inputs.json`
 also records the image each model ran from: its exact release and sha256. A
@@ -56,7 +57,7 @@ to itself.
 
 Rounds are saved as they finish, with a copy of the inputs. A run stopped in any
 way (Ctrl-C, a failed model, a closed terminal, a cancelled job) continues with
-`chemsampler resume`: the latest run, or `resume RUN` for another. Its finished
+`chemsampler resume`: the latest run, or `resume a3f9c2` (its id) for another. Its finished
 rounds are read back, not run again, and the round it was in is run again whole.
 
 **Where images live.** A run on a cluster reads them from its profile's `sif`

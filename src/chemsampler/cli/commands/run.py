@@ -45,7 +45,7 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
 
     options = record["run"]
     hpc = options["hpc"]
-    name = os.path.basename(run_dir)
+    name = options.get("id") or os.path.basename(run_dir)
     start_time = time.time()
     try:
         cluster, job_alive = contextlib.nullcontext(), None
@@ -56,7 +56,8 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
         else:
             from ...hpc import prepare
 
-            cluster = prepare(hpc, inputs, run_dir)  # checks first, submits nothing
+            # checks first, submits nothing
+            cluster = prepare(hpc, inputs, run_dir, options["project"])
             images = cluster.images
             job_alive = cluster.job_alive
             click.echo(
@@ -258,10 +259,13 @@ def run_cmd(
             fg="red",
         )
         sys.exit(1)
+    run_dir, input_dir = inputs.new_run_dir(), Project.load(root).input
     # the models it used and how it was launched: enough to run it again
     record = {
         **inputs.describe(),
         "run": {
+            "id": run_dir.name.rsplit("_", 1)[-1],
+            "project": root.name,  # names its folder on the cluster
             "chemsampler_version": _chemsampler_version(),
             "seeds": list(seeds),
             "n_rounds": n_rounds,
@@ -271,5 +275,4 @@ def run_cmd(
             "status": "running",
         },
     }
-    run_dir, input_dir = inputs.new_run_dir(), Project.load(root).input
     execute(inputs, record, run_dir, input_dir)
