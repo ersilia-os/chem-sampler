@@ -76,8 +76,11 @@ def stage_folder(run_dir, number: int, label: str) -> Path:
     return Path(run_dir) / "jobs" / f"{number:02d}-{word}"
 
 
-def write_model_job(job: Job, model, smiles_list: list[str]) -> None:
-    """The input and `job.sh` of a Hub model's job (see `HubModel.files`)."""
+def write_model_job(job: Job, model, smiles_list: list[str], where=str) -> None:
+    """
+    The input and `job.sh` of a Hub model's job (see `HubModel.files`); `where`
+    gives a path as the cluster sees it (`Profile.cluster_path`).
+    """
     framework, run_sh, app = model.files()
     env = model.env_dir()
     if env is None:
@@ -90,15 +93,16 @@ def write_model_job(job: Job, model, smiles_list: list[str]) -> None:
     script = _HEADER.format(
         what=model.model_id,
         count=len(smiles_list),
-        env=q(str(env)),
-        folder=q(str(job.folder)),
+        env=q(where(env)),
+        folder=q(where(job.folder)),
     )
+    run_sh, framework, app = where(run_sh), where(framework), where(app)
     script += f"bash {q(run_sh)} {q(framework)} input.csv output.partial.csv {q(app)}\n"
     _finish_script(job, script)
 
 
 def write_rdkit_job(
-    job: Job, name: str, smiles_list: list[str], rdkit_env, args=()
+    job: Job, name: str, smiles_list: list[str], rdkit_env, args=(), where=str
 ) -> None:
     """The input, scorer and `job.sh` of an in-house RDKit annotator's job."""
     _write_input(job, smiles_list)
@@ -107,8 +111,8 @@ def write_rdkit_job(
     script = _HEADER.format(
         what=name,
         count=len(smiles_list),
-        env=q(str(rdkit_env)),
-        folder=q(str(job.folder)),
+        env=q(where(rdkit_env)),
+        folder=q(where(job.folder)),
     )
     extra = "".join(f" {q(arg)}" for arg in args)  # the seed, for tanimoto
     script += f"python _rdkit_scores.py {q(name)} input.csv output.partial.csv{extra}\n"

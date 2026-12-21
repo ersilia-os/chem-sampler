@@ -117,7 +117,7 @@ class SlurmExecutor:
     def run_model(self, model, smiles_list: list[str]) -> Ran:
         """Run a Hub model as one job and read its output as a local run would."""
         job = self._new_job(model.model_id)
-        write_model_job(job, model, smiles_list)
+        write_model_job(job, model, smiles_list, where=self.profile.cluster_path)
         self._run(job)
         return Ran(pd.read_csv(job.folder / "output.csv"), job.state.elapsed or 0.0)
 
@@ -131,7 +131,9 @@ class SlurmExecutor:
                 f"{annotator.name}: no rdkit environment to run it on the cluster"
             )
         job = self._new_job(annotator.name)
-        write_rdkit_job(job, annotator.name, smiles_list, env_dir, args)
+        write_rdkit_job(
+            job, annotator.name, smiles_list, env_dir, args, self.profile.cluster_path
+        )
         self._run(job)
         values = _rdkit_scores.read(job.folder / "output.csv")
         table = pd.DataFrame({"smiles": smiles_list, "value": values}, dtype=object)

@@ -806,6 +806,45 @@ def test_sbatch_asks_for_the_profile_s_nodes_and_the_model_s_resources():
     assert not [a for a in plain if a.split("=")[0] in ("--nodelist", "--partition")]
 
 
+def test_a_mount_gives_slurm_the_cluster_s_paths(monkeypatch):
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    profile = Profile("c", mount=("/mnt/c", "/home/me"))
+
+    argv = sbatch_argv(profile, "qed", "qed-r1", "/mnt/c/p/runs/x/jobs/01")
+
+    assert argv[-1] == "/home/me/p/runs/x/jobs/01/job.sh"
+    assert "--output=/home/me/p/runs/x/jobs/01/slurm.out" in argv
+    assert driver_argv(profile, "/mnt/c/p/runs/x")[-1] == "/home/me/p/runs/x/driver.sh"
+    assert profile.cluster_path("/elsewhere/a") == "/elsewhere/a"
+    assert profile.cluster_path("/mnt/cx/a") == "/mnt/cx/a"  # a prefix of a name
+    assert profile.local_path("/home/me/sif") == "/mnt/c/sif"
+    monkeypatch.setenv("SLURM_JOB_ID", "1")  # inside a job, paths are the cluster's
+    assert profile.cluster_path("/mnt/c/a") == "/mnt/c/a"
+
+
+def test_a_mount_is_read_from_the_profile(store_root):
+    _write_profiles(
+        store_root, {"c": {"mount": {"local": "/mnt/c/", "cluster": "/home/me"}}}
+    )
+
+    assert load_profile("c").mount == ("/mnt/c", "/home/me")
+
+
+@pytest.mark.parametrize(
+    "mount, message",
+    [
+        ("/mnt/c", "'mount' must be"),
+        ({"local": "/mnt/c"}, "'mount' must be"),
+        ({"local": "mnt", "cluster": "/home/me"}, "absolute paths"),
+    ],
+)
+def test_a_malformed_mount_is_explained(store_root, mount, message):
+    _write_profiles(store_root, {"c": {"mount": mount}})
+
+    with pytest.raises(ValueError, match=message):
+        load_profile("c")
+
+
 def test_slurm_states_are_read_from_squeue_then_sacct():
     text = (
         "11|PD|\n"

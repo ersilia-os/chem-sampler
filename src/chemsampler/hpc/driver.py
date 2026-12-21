@@ -94,8 +94,8 @@ def submit_driver(
     script.write_text(
         _SCRIPT.format(
             env=q(profile.env),
-            home=q(str(store.home().absolute())),
-            project=q(str(Path(project_root).absolute())),
+            home=q(profile.cluster_path(store.home().absolute())),
+            project=q(profile.cluster_path(Path(project_root).absolute())),
             run=q(Path(run_dir).name),
         )
     )

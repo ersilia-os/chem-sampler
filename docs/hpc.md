@@ -47,6 +47,7 @@ none). Every key of a profile is optional.
 | `mem`, `time` | `--mem` and `--time`, as sbatch takes them (`"8G"`, `"01:00:00"`). |
 | `models` | Resources per model, e.g. `{"eos8nyg": {"mem": "16G"}, "qed": {"cpus": 1}}`. |
 | `sif` | The folder with the models' SIF images, at a path the nodes see. |
+| `mount` | `{"local": "/mnt/cluster", "cluster": "/home/me"}` when this machine sees the cluster's files under another folder. Paths under `local` are given to Slurm under `cluster`. Leave it out when the paths are the same. |
 | `env` | For `--detach`: an environment with chemsampler, at a path the nodes see. |
 | `driver` | For `--detach`: the run's own job, any of `partition`, `qos`, `nodes`, `cpus`, `mem`, `time`. By default the profile's partition, QoS, nodes and `time`, 1 CPU and `2G`; give it a `time` long enough for a whole run. |
 
@@ -66,9 +67,12 @@ you start from and the run's own job.
 - the run's folders, the models and their environments are visible from the
   cluster.
 
-The cluster has to see the same paths: put the project and the store on a shared
+The cluster has to see the same files: put the project and the store on a shared
 filesystem (`export CHEMSAMPLER_HOME=/shared/.chemsampler`, or one project's
-folders with `init --models/--envs`). The nodes need neither conda nor chemsampler. A
+folders with `init --models/--envs`). If this machine sees that filesystem under
+another folder (an `sshfs` or NFS mount), say so in the profile with `mount`:
+chemsampler reads and writes through the local folder and gives Slurm the
+cluster's paths. The nodes need neither conda nor chemsampler. A
 model runs its own `run.sh` with its environment first on `PATH`; an RDKit
 annotator runs a copy of chemsampler's scoring file with the `rdkit` environment,
 which has chemsampler's own RDKit version, so scores equal a local run's.

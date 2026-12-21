@@ -46,6 +46,7 @@ class JobState:
 
 def sbatch_argv(profile: Profile, model_id: str, name: str, folder) -> list[str]:
     """The `sbatch` command for one job whose `job.sh` is in `folder`."""
+    folder = profile.cluster_path(folder)
     wants = profile.resources(model_id)
     argv = [
         "sbatch",
@@ -67,6 +68,7 @@ def sbatch_argv(profile: Profile, model_id: str, name: str, folder) -> list[str]
 
 def driver_argv(profile: Profile, run_dir) -> list[str]:
     """The `sbatch` command for the run's own job (`driver.sh` in `run_dir`)."""
+    run_dir = profile.cluster_path(run_dir)
     log = f"{run_dir}/run.log"
     argv = [
         "sbatch",
@@ -228,9 +230,11 @@ class Cluster:
                 f"[ -n \"$(sinfo -h -n {n} -o %N 2>/dev/null)\" ] || echo 'no node {node}'"
             )
         for folder in folders:
-            f = shlex.quote(str(folder))
+            there = self.profile.cluster_path(folder)
+            seen = there if there == str(folder) else f"{there} (here {folder})"
             lines.append(
-                f"[ -d {f} ] || echo {shlex.quote(f'the cluster cannot see {folder}')}"
+                f"[ -d {shlex.quote(there)} ] "
+                f"|| echo {shlex.quote(f'the cluster cannot see {seen}')}"
             )
         return [
             line for line in self.shell("\n".join(lines) + "\n").splitlines() if line

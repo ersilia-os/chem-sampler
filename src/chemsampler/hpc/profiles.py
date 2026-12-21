@@ -17,14 +17,18 @@ itself, since it names hosts and nodes:
 
 `default` names the profile used when a command gets neither `--hpc NAME` nor
 `--local`; a file with a single profile needs none. Every key of a profile is
-optional. Leave `ssh` out when chemsampler runs where `sbatch` does;
+optional. `mount` is for a machine that sees the cluster's files under another
+folder (`{"local": "/mnt/cluster", "cluster": "/home/me"}`): chemsampler reads
+and writes through the local one and gives Slurm the cluster's; without it the
+paths must be the same on both. Leave `ssh` out when chemsampler runs where `sbatch` does;
 inside a cluster job it is never used. `env` (an environment with chemsampler
 that the nodes see) and `driver` (that job's own resources) are for running the
 run itself as a job, `--detach`.
 """
 
+import os
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .. import store
 from ..utils.jsonfile import is_list_of, is_object, is_text, read_object
@@ -50,6 +54,7 @@ KEYS = (
     "env",
     "driver",
     "sif",
+    "mount",
 )
 
 #: What the run's own job (`--detach`) may ask for; unset, the profile's
@@ -79,6 +84,25 @@ class Profile:
     driver: dict = field(default_factory=dict)
     #: The folder with the models' SIF images, as the nodes see it.
     sif: str | None = None
+    #: (local folder, the same folder as the cluster sees it), if they differ.
+    mount: tuple[str, str] | None = None
+
+    def cluster_path(self, path) -> str:
+        """
+        `path` as the cluster sees it: under `mount`'s local folder, moved to its
+        cluster folder. Unchanged without a mount, outside it, or inside a
+        cluster job (where every path is already the cluster's).
+        """
+        if self.mount is None or os.environ.get("SLURM_JOB_ID"):
+            return str(path)
+        return _moved(path, *self.mount)
+
+    def local_path(self, path) -> str:
+        """A cluster path (e.g. `sif`) as this machine sees it: `cluster_path` undone."""
+        if self.mount is None or os.environ.get("SLURM_JOB_ID"):
+            return str(path)
+        local, cluster = self.mount
+        return _moved(path, cluster, local)
 
     def resources(self, model_id: str) -> dict:
         """`cpus`, `mem` and `time` for one model: its own, else the profile's."""
@@ -217,7 +241,35 @@ def _parse(name: str, data, where: str) -> Profile:
         env=None if "env" not in data else str(Path(data["env"]).expanduser()),
         driver=driver,
         sif=None if "sif" not in data else str(Path(data["sif"]).expanduser()),
+        mount=_mount(data, where),
     )
+
+
+def _moved(path, old: str, new: str) -> str:
+    try:
+        rest = PurePosixPath(path).relative_to(old)
+    except ValueError:
+        return str(path)
+    return str(PurePosixPath(new) / rest)
+
+
+def _mount(data: dict, where: str) -> tuple[str, str] | None:
+    if "mount" not in data:
+        return None
+    mount = data["mount"]
+    if not (
+        is_object(mount)
+        and set(mount) == {"local", "cluster"}
+        and all(map(_filled, mount.values()))
+    ):
+        raise ValueError(
+            f"{where}: 'mount' must be {{\"local\": <folder here>, "
+            f'"cluster": <the same folder on the cluster>}}'
+        )
+    local = str(Path(mount["local"]).expanduser())
+    if not (local.startswith("/") and mount["cluster"].startswith("/")):
+        raise ValueError(f"{where}: 'mount' folders must be absolute paths")
+    return local.rstrip("/") or "/", mount["cluster"].rstrip("/") or "/"
 
 
 def _check_nodes(data: dict, where: str) -> None:
