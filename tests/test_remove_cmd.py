@@ -1,12 +1,10 @@
-import json
-
 import pytest
 from click.testing import CliRunner
 
 from chemsampler import config
 from chemsampler.cli import cli, options
 
-from .conftest import make_image, make_project
+from .conftest import make_image, make_project, write_profiles
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +118,7 @@ def test_a_cluster_s_image_is_removed_there(project, tmp_path, store_root):
     there = tmp_path / "cluster-sif"
     make_image(there, "eos9p57")
     store_root.mkdir(parents=True, exist_ok=True)
-    (store_root / "hpc.json").write_text(json.dumps({"lab": {"sif": str(there)}}))
+    write_profiles(store_root, {"lab": {"sif": str(there)}})
 
     result = _remove("-f", "eos9p57")
 

@@ -502,7 +502,7 @@ def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
         if getattr(profile, key) is None:
             problems.append(
                 f"profile {name!r} has no '{key}': {what}, on the cluster "
-                "(see docs/hpc.md)"
+                "(see docs/config.md)"
             )
     run_dir = Path(run_dir).absolute()
     there = posixpath.join(profile.work or "", run_dir.parent.parent.name, run_dir.name)

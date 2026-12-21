@@ -34,7 +34,7 @@ class LocalExecutor:
         """The folder the images are read from."""
         from . import store
 
-        return self.folder if self.folder is not None else store.home() / "sif"
+        return self.folder if self.folder is not None else store.local_sif()
 
     def map(self, function, items) -> list:
         """`function` applied to each item, in order, one after another."""

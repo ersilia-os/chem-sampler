@@ -146,3 +146,16 @@ def fake_images(store_root):
         }
 
     return fetch
+
+
+def write_profiles(store_root, profiles: dict, **top) -> None:
+    """
+    Write chemsampler's `config.json` with these cluster profiles: `profiles`
+    maps names to profiles, plus an optional `default`; `top` adds other
+    top-level keys (`sif`).
+    """
+    profiles = dict(profiles)
+    data = {key: profiles.pop(key) for key in ("default",) if key in profiles}
+    data.update(top, clusters=profiles)
+    store_root.mkdir(parents=True, exist_ok=True)
+    (store_root / "config.json").write_text(json.dumps(data))

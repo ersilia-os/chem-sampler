@@ -9,7 +9,7 @@ _COMMAND_ORDER = (
     "annotate",
     "catalog",
     "remove",
-    "store",
+    "config",
     "suggest",
 )
 
@@ -46,12 +46,12 @@ def create_cli() -> click.Group:
     from .commands import (  # noqa: F401
         annotate,
         catalog,
+        config,
         fetch,
         init,
         remove,
         resume,
         run,
-        store,
         suggest,
     )
 

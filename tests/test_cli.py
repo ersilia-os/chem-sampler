@@ -1124,7 +1124,7 @@ def test_fetch_goes_to_the_cluster_by_default(tmp_path, fetched):
 
     result = _fetch_ids(root, "-f")
 
-    assert result.exit_code == 1  # no hpc.json in the test store
+    assert result.exit_code == 1  # no config.json in the test store
     assert "or pass --local" in result.output and "versions" not in fetched
 
 

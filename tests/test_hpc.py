@@ -29,7 +29,7 @@ from chemsampler.hpc.slurm import (
     sbatch_argv,
 )
 
-from .conftest import make_image, make_project
+from .conftest import make_image, make_project, write_profiles
 
 # --- fake models that a "node" (bash) can run -----------------------------------------
 
@@ -78,7 +78,7 @@ def project(tmp_path, store_root, monkeypatch):
             "work": str(tmp_path / "cluster" / "work"),
         }
     }
-    (store_root / "hpc.json").write_text(json.dumps(profiles))
+    write_profiles(store_root, profiles)
     monkeypatch.setattr(executor_module, "_FAST_CHECK_SECONDS", 0.01)
     monkeypatch.setattr(executor_module, "_SLOW_CHECK_SECONDS", 0.01)
     return root
@@ -541,7 +541,7 @@ def test_a_cluster_run_needs_every_image_in_the_profile_s_folder(
 
 
 def test_a_cluster_run_needs_the_profile_s_sif(project, cluster, store_root):
-    (store_root / "hpc.json").write_text(json.dumps(PROFILES))
+    write_profiles(store_root, PROFILES)
 
     result = _run(project, "--hpc", "test")
 
@@ -644,7 +644,7 @@ def test_fetch_on_the_cluster_downloads_each_image_as_a_job(
     there = tmp_path / "cluster-sif"
     work = tmp_path / "cluster" / "work"
     profiles = {"test": {**PROFILES["test"], "sif": str(there), "work": str(work)}}
-    (store_root / "hpc.json").write_text(json.dumps(profiles))
+    write_profiles(store_root, profiles)
     monkeypatch.setattr(sif, "remote", lambda name: sif.Remote(etag="e1", size=3))
 
     def script(model_id, name, folder, size):  # a "download" a fake node can run
@@ -670,11 +670,11 @@ def test_fetch_on_the_cluster_downloads_each_image_as_a_job(
     # the job's folder is kept here; its copy on the cluster is gone
     [kept] = list((store_root / "fetch").iterdir())
     assert (kept / "jobs" / "01-fetch" / "eos9taz" / "output.csv").is_file()
-    assert list((work / "fetch").iterdir()) == []
+    assert list((work / ".fetch").iterdir()) == []
 
 
 def test_fetch_on_the_cluster_needs_a_sif_folder(project, cluster, store_root):
-    (store_root / "hpc.json").write_text(json.dumps(PROFILES))  # no sif
+    write_profiles(store_root, PROFILES)  # no sif
 
     result = CliRunner().invoke(cli, ["fetch", "-p", str(project), "eos9taz@v1", "-f"])
 
@@ -685,9 +685,7 @@ def test_fetch_on_the_cluster_needs_a_sif_folder(project, cluster, store_root):
 # --- profiles ----------------------------------------------------------------------------
 
 
-def _write_profiles(store_root, profiles):
-    store_root.mkdir(parents=True, exist_ok=True)
-    (store_root / "hpc.json").write_text(json.dumps(profiles))
+_write_profiles = write_profiles
 
 
 def test_a_profile_gives_each_model_its_own_resources(store_root):
@@ -712,7 +710,7 @@ def test_a_profile_gives_each_model_its_own_resources(store_root):
 
 
 def test_without_a_profiles_file_it_says_where_to_write_one(store_root):
-    with pytest.raises(ValueError, match=f"write {store_root / 'hpc.json'}"):
+    with pytest.raises(ValueError, match=f"no {store_root / 'config.json'}"):
         load_profile("c")
     with pytest.raises(ValueError, match="or pass --local"):
         resolve_mode(None, local=False)

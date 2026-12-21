@@ -1,0 +1,178 @@
+import json
+import os
+import sys
+
+import click
+
+from ..create_cli import chemsampler_cli
+
+_PLACEHOLDER = "/path/to/.chemsampler"
+
+
+@chemsampler_cli.command(
+    "config", short_help="Show this machine's settings (config.json); check a cluster."
+)
+@click.option(
+    "--check",
+    is_flag=True,
+    help="Check a cluster profile over ssh (Slurm, account, nodes, folders); no jobs.",
+)
+@click.option(
+    "--hpc",
+    metavar="NAME",
+    help="The profile --check checks (default: config.json's `default`).",
+)
+@click.option(
+    "--example", is_flag=True, help="Print an example config.json to copy and edit."
+)
+def config_cmd(check: bool, hpc: str | None, example: bool) -> None:
+    """Show chemsampler's folder and its config.json (cluster profiles, local images), check a cluster profile with --check, or print an example with --example."""
+    from ...hpc.profiles import EXAMPLE
+
+    if example:
+        click.echo(json.dumps(EXAMPLE, indent=2))
+        return
+    if check:
+        sys.exit(_check(hpc))
+    if hpc is not None:
+        click.secho("--hpc goes with --check", fg="red", err=True)
+        sys.exit(1)
+    _show()
+
+
+def _show() -> None:
+    from ... import store
+    from ...hpc.profiles import load_profile, profile_names
+    from ...hub.sif import ImageFolder
+
+    root = store.home()
+    variable = store.HOME_VARIABLE
+    source = (
+        f"set by ${variable}"
+        if os.environ.get(variable)
+        else f"the default: ${variable} is not set"
+    )
+    click.echo(f"chemsampler's folder: {root}   ({source})")
+    if not root.is_dir():
+        click.echo(
+            "  not created yet: write config.json there "
+            "(`chemsampler config --example`), or `chemsampler fetch --local`"
+        )
+    try:
+        data = store.read_config()
+    except ValueError as e:
+        click.secho(f"  {store.CONFIG_FILE}   malformed: {e}", fg="yellow")
+        data = None
+        clusters = False
+    else:
+        clusters = bool(data and data.get("clusters"))
+        if data is None:
+            click.echo(
+                f"  {store.CONFIG_FILE}   none: write one "
+                "(`chemsampler config --example`, docs/config.md) or pass --local"
+            )
+        elif not clusters:
+            click.echo(f"  {store.CONFIG_FILE}   no cluster profile: runs need --local")
+
+    if clusters:
+        try:
+            names, default = profile_names()
+            click.echo(f"  {store.CONFIG_FILE}   {len(names)} cluster profile(s):")
+            for name in names:
+                p = load_profile(name)
+                mark = " (default)" if name == default else ""
+                click.echo(f"    {name}{mark}")
+                click.echo(
+                    f"      ssh {p.ssh or '-'}, account {p.account or '-'}, "
+                    f"partition {p.partition or '-'}, qos {p.qos or '-'}"
+                )
+                click.echo(
+                    f"      nodes {', '.join(p.nodes) or '-'}; each job: {p.cpus} "
+                    f"CPU(s), mem {p.mem or '-'}, time {p.time or '-'}"
+                )
+                click.echo(f"      sif  {p.sif or '-'}")
+                click.echo(f"      work {p.work or '-'}")
+        except ValueError as e:
+            click.secho(f"  {store.CONFIG_FILE}   malformed: {e}", fg="yellow")
+
+    try:
+        folder = store.local_sif()
+    except ValueError:
+        folder = None
+    if folder is not None:
+        fetched = ImageFolder(folder).listing() if folder.is_dir() else {}
+        if fetched:
+            size = sum(
+                r.get("size", 0)
+                for r in fetched.values()
+                if isinstance(r.get("size"), int)
+            )
+            listed = ", ".join(
+                f"{r.get('model')} {r.get('version')}" for r in fetched.values()
+            )
+            click.echo(
+                f"  local images: {len(fetched)}, {size / 1e9:.1f} GB in {folder}: "
+                f"{listed}"
+            )
+        else:
+            click.echo(
+                f"  local images: none in {folder} (`chemsampler fetch --local`)"
+            )
+    if (root / "fetch").is_dir():
+        click.echo("  fetch/     the job folders of `chemsampler fetch` on a cluster")
+
+    click.echo()
+    export = f"export {variable}={_PLACEHOLDER}"
+    keep = f"echo '{export}' >> ~/.bashrc"
+    click.echo("To use another folder:")
+    click.echo(f"  {export:<{len(keep)}}   # this terminal")
+    click.echo(f"  {keep}   # every new terminal")
+    click.echo(
+        f"Move the folder there first to keep its images and {store.CONFIG_FILE}."
+    )
+
+
+def _check(hpc: str | None) -> int:
+    """Check one cluster profile; print what was found. 0 if it is ready, else 1."""
+    from ...hpc.profiles import load_profile
+    from ...hpc.slurm import Cluster, ClusterImages
+    from ..options import resolve_mode
+
+    try:
+        name = resolve_mode(hpc, local=False)
+        profile = load_profile(name)
+    except ValueError as e:
+        click.secho(str(e), fg="red", err=True)
+        return 1
+    cluster = Cluster(profile)
+    click.echo(f"Checking profile {name!r} on {cluster.where}...")
+    problems = [
+        f"no '{key}': {what} (see docs/config.md)"
+        for key, what in (
+            ("sif", "the folder of the models' images, on the cluster"),
+            ("work", "a folder on the cluster for the jobs' files"),
+        )
+        if getattr(profile, key) is None
+    ]
+    try:
+        problems += cluster.preflight(
+            folders=[profile.sif] if profile.sif else [],
+            make=[profile.work] if profile.work else [],
+        )
+    except RuntimeError as e:
+        problems.append(str(e))
+    if problems:
+        click.secho(f"Profile {name!r} is not ready:", fg="red")
+        for problem in problems:
+            click.echo(f"  - {problem}")
+        return 1
+    try:
+        images = ClusterImages(cluster, profile.sif).listing()
+    except RuntimeError as e:
+        click.secho(f"Could not list the images in {profile.sif}: {e}", fg="red")
+        return 1
+    click.echo(
+        f"  {len(images)} image(s) in {profile.sif}; jobs' files in {profile.work}"
+    )
+    click.secho(f"Profile {name!r} is ready.", fg="green")
+    return 0

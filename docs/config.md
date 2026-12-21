@@ -1,9 +1,10 @@
-# Running on a Slurm cluster
+# This machine's settings, and running on a Slurm cluster
 
 `chemsampler run` runs every model of a run as a Slurm job, on the cluster your
-`hpc.json` names as `default` (or another with `--hpc NAME`). With `--local`,
+`config.json` names as `default` (or another with `--hpc NAME`). With `--local`,
 models run on the machine you are on, one after another: supported, but slow.
-Without an `hpc.json`, a command stops and says to write one or pass `--local`.
+Without a cluster profile, a command stops and says to write one or pass
+`--local`.
 
 chemsampler itself, the project and its results stay on your machine. It reaches
 the cluster only over `ssh`: each job's files are copied to the cluster, the job
@@ -33,13 +34,44 @@ Round 1 · sampling: 2 job(s) done (5 min)
 Each step waits in the cluster's queue, so a run is worth sending when its models
 are slow; fast models can finish sooner locally.
 
-## The profile
+## The settings file: `config.json`
 
-`hpc.json` maps profile names to clusters. It lives in chemsampler's folder
-(`$CHEMSAMPLER_HOME`, or `~/.chemsampler`): it is yours, not part of a project
-or of chemsampler. Copy [`hpc.example.json`](hpc.example.json) there and edit
-it. The top-level key `default` names the profile used without `--hpc` (a file
-with one profile needs none).
+Everything that depends on the machine lives in one file, `config.json`, in
+chemsampler's folder (`$CHEMSAMPLER_HOME`, or `~/.chemsampler`). It is yours,
+not part of a project or of chemsampler, since it names hosts and nodes.
+`chemsampler config --example` prints one to start from:
+
+```bash
+chemsampler config --example > ~/.chemsampler/config.json   # then edit it
+chemsampler config                                          # show what it says
+chemsampler config --check                                  # check the default cluster over ssh
+```
+
+```json
+{
+  "default": "mycluster",
+  "sif": "/data/me/sif",
+  "clusters": {
+    "mycluster": {
+      "ssh": "login.example.org",
+      "account": "mylab", "partition": "cpu", "qos": "normal",
+      "nodes": ["node01", "node02"],
+      "cpus": 4, "mem": "8G", "time": "01:00:00",
+      "models": {"eos8nyg": {"mem": "16G"}},
+      "sif": "/shared/sif",
+      "work": "/home/me/chemsampler-work"
+    }
+  }
+}
+```
+
+| Top-level key | What it does |
+|---|---|
+| `clusters` | The cluster profiles, by name (below). |
+| `default` | The profile used without `--hpc NAME` or `--local`. A file with one profile needs none. |
+| `sif` | Where the images of `--local` runs go, on this machine (an absolute path). Optional: `$CHEMSAMPLER_HOME/sif` by default. |
+
+Each profile:
 
 | Key | What it does |
 |---|---|
@@ -52,10 +84,15 @@ with one profile needs none).
 | `mem`, `time` | `--mem` and `--time`, as Slurm takes them (`"8G"`, `"01:00:00"`). |
 | `models` | Resources per model, e.g. `{"eos8nyg": {"mem": "16G", "cpus": 4}}`. |
 | `sif` | **Needed.** The folder with the models' SIF images, on the cluster (an absolute path). `chemsampler fetch` fills it, one job per image. It can be shared by every project and every user of the cluster. |
-| `work` | **Needed.** A folder on the cluster (an absolute path) for the jobs' files while a run lasts: `<work>/<project>/<run>/`. It is deleted when the run finishes; a scratch disk suits it. |
+| `work` | **Needed.** A folder on the cluster (an absolute path) for the jobs' files. Each run uses `<work>/<project>/<run>/`, made when the run starts and deleted when it finishes; a run that stops leaves its folder for a look, until `resume` finishes it. Fetches use `<work>/.fetch/`. |
 
-Profiles of chemsampler 0.1 with `mount`, `env` or `driver` are refused: remove
-those keys.
+The `hpc.json` of earlier versions is no longer read: rename it `config.json`
+and put its profiles under `clusters`. Profile keys `mount`, `env` and `driver`
+are refused.
+
+`chemsampler config --check [--hpc NAME]` runs the checks of the next section
+over ssh, without sending a job, makes `work` if it is missing, and counts the
+images in `sif`.
 
 ## Before the first job
 

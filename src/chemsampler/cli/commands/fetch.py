@@ -124,11 +124,11 @@ def fetch_cmd(
 
 
 def _fetch_here(versions: dict, force: bool):
-    """Download into this machine's image folder (`$CHEMSAMPLER_HOME/sif`)."""
+    """Download into this machine's image folder (`store.local_sif`)."""
     from ... import store
     from ...hub.sif import fetch_images
 
-    folder = store.home() / "sif"
+    folder = store.local_sif()
     click.echo(f"Fetching {len(versions)} image(s) here, into {folder}")
     return fetch_images(versions, folder, force=force)
 
@@ -152,13 +152,13 @@ def _fetch_there(name: str, versions: dict, force: bool):
         if getattr(profile, key) is None:
             raise ValueError(
                 f"profile {name!r} has no '{key}': {what}, on the cluster "
-                "(see docs/hpc.md)"
+                "(see docs/config.md)"
             )
     stamp = datetime.datetime.now().astimezone().strftime("%Y-%m-%d_%H-%M-%S")
     folder, n = store.home() / "fetch" / stamp, 2
     while folder.exists():  # two fetches in one second
         folder, n = folder.with_name(f"{stamp}-{n}"), n + 1
-    there = f"{profile.work}/fetch/{folder.name}"
+    there = f"{profile.work}/.fetch/{folder.name}"
     executor = SlurmExecutor(profile, folder, there=there)
     problems = executor.cluster.preflight(make=[profile.sif, there])
     if problems:

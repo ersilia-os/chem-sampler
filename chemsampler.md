@@ -232,11 +232,11 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    command):
    - `--n-rounds` (default 5)
    - `--tolerance` (default 0.0)
-   - Where the models run: by default as Slurm jobs on the profile `hpc.json`
+   - Where the models run: by default as Slurm jobs on the profile `config.json`
      (in chemsampler's folder) names as `default`; `--hpc NAME` picks another; `--local`
      runs them on this machine, which is slow and only for small tests (see
-     `docs/hpc.md`). Without an `hpc.json` the run stops: write one from
-     `docs/hpc.example.json`, or pass `--local`. chemsampler stays on this
+     `docs/config.md`). Without a cluster profile the run stops: write one from
+     `chemsampler config --example`, or pass `--local`. chemsampler stays on this
      machine and reaches the cluster over ssh; keep the terminal open (or use
      `tmux`) until the run ends.
 

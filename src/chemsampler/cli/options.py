@@ -42,7 +42,7 @@ def confirm(question: str, refusal: str) -> bool:
 def mode_options(command):
     """
     `--hpc NAME` and `--local`, for a command that runs models. Without either,
-    the models run on the cluster `hpc.json` names as default (`resolve_mode`).
+    the models run on the cluster `config.json` names as default (`resolve_mode`).
     """
     command = click.option(
         "--local",
@@ -54,7 +54,7 @@ def mode_options(command):
         "--hpc",
         metavar="NAME",
         default=None,
-        help="Cluster profile from hpc.json (default: its `default`; see docs/hpc.md).",
+        help="Cluster profile from config.json (default: its `default`; see docs/config.md).",
     )(command)
 
 
@@ -83,7 +83,7 @@ def image_options(command):
         "--hpc",
         metavar="NAME",
         default=None,
-        help="Cluster profile from hpc.json (default: its `default`; see docs/hpc.md).",
+        help="Cluster profile from config.json (default: its `default`; see docs/config.md).",
     )(command)
 
 
@@ -101,7 +101,7 @@ def image_folder(hpc: str | None):
         from .. import store
         from ..hub.sif import ImageFolder
 
-        return ImageFolder(store.home() / "sif")
+        return ImageFolder(store.local_sif())
     from ..hpc.profiles import load_profile
     from ..hpc.slurm import Cluster, ClusterImages
 
@@ -109,7 +109,7 @@ def image_folder(hpc: str | None):
     if profile.sif is None:
         raise ValueError(
             f"profile {hpc!r} has no 'sif': the folder of the models' images, on "
-            "the cluster (see docs/hpc.md)"
+            "the cluster (see docs/config.md)"
         )
     return ClusterImages(Cluster(profile), profile.sif)
 
@@ -144,5 +144,5 @@ def resolve_mode(hpc: str | None, local: bool) -> str | None:
 #: Said once when a command runs its models here.
 LOCAL_WARNING = (
     "--local: every model runs on this machine, one after another; this is slow. "
-    "A cluster profile is recommended (docs/hpc.md)."
+    "A cluster profile is recommended (docs/config.md)."
 )

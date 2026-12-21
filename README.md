@@ -39,7 +39,7 @@ chemsampler run                           # one round after another, while it im
 
 ```
 my-run/                       ~/.chemsampler/        chemsampler's folder ($CHEMSAMPLER_HOME)
-  chemsampler.json              hpc.json             cluster profiles: where each keeps its images
+  chemsampler.json              config.json          this machine's settings: cluster profiles
   input/                        sif/                 the images of --local runs, each with a record
   runs/
 ```
@@ -125,11 +125,12 @@ already finished.
 
 chemsampler, the project and its results stay on your machine: it reaches the
 cluster over `ssh`, copying each job's files there and its output back. The
-cluster is described once, in `hpc.json` in chemsampler's folder, never in a
-project: copy [docs/hpc.example.json](docs/hpc.example.json) and edit it (`ssh`,
+cluster is described once, in `config.json` in chemsampler's folder, never in a
+project: start from `chemsampler config --example` and edit it (`ssh`,
 `account`, `partition`, `nodes`, and two folders on the cluster: `sif` for the
-images, `work` for the jobs' files). Start long runs inside `tmux`. Every key,
-and what a run leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
+images, `work` for the jobs' files), then `chemsampler config --check`. Start
+long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
+[docs/config.md](docs/config.md).
 
 ## CLI
 
@@ -142,7 +143,7 @@ and what a run leaves in its folder, are in [docs/hpc.md](docs/hpc.md).
 | `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation; models run on this machine. |
 | `chemsampler catalog` | List the fetched images (on the cluster, or `--local`), marking those the project uses and naming those it lacks; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
 | `chemsampler remove` | Delete fetched images (on the cluster, or `--local`): `remove ID[@v1] ...`, or `--unused` for all the project does not name at its version. Asks first; never edits `input/*.csv`. |
-| `chemsampler store` | Show chemsampler's folder (this machine's images, the cluster profiles) and how to move it. |
+| `chemsampler config` | Show this machine's settings (`config.json`: cluster profiles, local images); `--check` checks a cluster over ssh, `--example` prints a file to start from. |
 
 ```bash
 chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and fetch them
@@ -150,7 +151,7 @@ chemsampler fetch --local                        # what input/*.csv lists, into 
 chemsampler fetch                                # everything input/*.csv lists, after asking
 chemsampler run -p my-run                        # from outside the project, on the default cluster
 chemsampler run --seed-smiles "CCO"              # one seed instead of input/smiles.csv
-chemsampler run --hpc othercluster              # another profile of hpc.json
+chemsampler run --hpc othercluster              # another profile of config.json
 chemsampler run --local                          # every model on this machine (slow)
 chemsampler resume                               # continue the latest run where it stopped
 chemsampler annotate --smiles "CCO"

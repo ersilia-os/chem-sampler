@@ -6,7 +6,7 @@ its own job (RDKit scores are computed here), and the round is ranked as a
 local run would.
 The run itself stays on this machine and reaches the cluster over ssh, copying
 each job's files there and its results back (see `executor`). The profiles are
-in `hpc.json` in chemsampler's folder (see `profiles`).
+under `clusters` in `config.json` in chemsampler's folder (see `profiles`).
 """
 
 from .executor import SlurmExecutor, prepare

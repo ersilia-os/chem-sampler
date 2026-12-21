@@ -1,4 +1,3 @@
-import json
 import re
 
 import pytest
@@ -9,7 +8,7 @@ from chemsampler.cli import cli
 from chemsampler.hub import catalog
 from chemsampler.hub.catalog import CatalogEntry, write_catalog
 
-from .conftest import make_image, make_project
+from .conftest import make_image, make_project, write_profiles
 
 ENTRIES = [
     CatalogEntry("generators", "eos9p57", "CReM Growth", "Sampling", "Generation"),
@@ -126,7 +125,7 @@ def test_a_cluster_s_images_are_read_from_its_profile(tmp_path, store_root):
     there = tmp_path / "cluster-sif"
     make_image(there, "eos4zfy")
     store_root.mkdir(parents=True, exist_ok=True)
-    (store_root / "hpc.json").write_text(json.dumps({"lab": {"sif": str(there)}}))
+    write_profiles(store_root, {"lab": {"sif": str(there)}})
 
     result = _catalog()
 
@@ -137,7 +136,7 @@ def test_a_cluster_s_images_are_read_from_its_profile(tmp_path, store_root):
 
 def test_a_profile_without_sif_is_explained(store_root):
     store_root.mkdir(parents=True, exist_ok=True)
-    (store_root / "hpc.json").write_text(json.dumps({"lab": {}}))
+    write_profiles(store_root, {"lab": {}})
 
     result = _catalog()
 
@@ -189,7 +188,7 @@ def test_the_hub_view_lists_one_kind_and_marks_it(store_root, fake_images):
 
 
 def test_the_hub_view_needs_no_profile(store_root):
-    result = _catalog("--hub")  # no hpc.json: nothing is marked, nothing fails
+    result = _catalog("--hub")  # no config.json: nothing is marked, nothing fails
 
     assert result.exit_code == 0, result.output
     assert "0 fetched" in result.output
