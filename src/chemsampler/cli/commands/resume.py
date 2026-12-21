@@ -59,14 +59,17 @@ def resume_cmd(path: str | None, run: str | None, detach: bool) -> None:
                 f"{run_dir.name} was made by an older chemsampler, before each "
                 "seed had its own folder: start it again"
             )
+        if "path_to_envs" in record:
+            raise ValueError(
+                f"{run_dir.name} was made by an older chemsampler, whose models ran "
+                "from clones and conda environments: start it again"
+            )
         if not record["run"]["verbose"]:
             logger.set_quiet_mode(True)
         # the inputs as the run found them, not as the project has them now
         inputs = load_inputs(
             str(root / PROJECT_FILE),
             path_to_models=str(run_dir / runs.INPUT_FOLDER),
-            path_to_model_repositories=record["path_to_model_repositories"],
-            path_to_envs=record["path_to_envs"],
         )
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")

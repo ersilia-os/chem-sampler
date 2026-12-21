@@ -114,7 +114,15 @@ class SlurmExecutor:
     def run_model(self, model, smiles_list: list[str]) -> Ran:
         """Run a Hub model as one job and read its output as a local run would."""
         job = self._new_job(model.model_id)
-        write_model_job(job, model, smiles_list, where=self.profile.cluster_path)
+        profile = self.profile
+        write_model_job(
+            job,
+            model,
+            smiles_list,
+            images=profile.local_path(profile.sif),
+            there=profile.sif,
+            where=profile.cluster_path,
+        )
         self._run(job)
         return Ran(pd.read_csv(job.folder / "output.csv"), job.state.elapsed or 0.0)
 
@@ -408,26 +416,36 @@ class SlurmExecutor:
 def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
     """
     Load profile `name` and check, before any job is sent, that this run can go
-    to the cluster: environments for every model (and the `rdkit` one for RDKit
-    annotators), Slurm reachable, its partition and nodes there, and the run's
-    folders visible from it. RDKit annotators need nothing: they run here.
+    to the cluster: an image for every Hub model in the profile's `sif` folder,
+    Slurm reachable, its partition and nodes there, and the run's and the
+    images' folders visible from it. RDKit annotators need nothing: they run here.
+
+    The images' records are kept as `executor.images`, by model id.
 
     Raises
     ------
     ValueError
         Listing every problem found; nothing has been submitted.
     """
+    from ..hub.sif import find_images
+
     profile = load_profile(name)
-    problems = []
-    envs = None if inputs.envs_dir is None else Path(inputs.envs_dir)
-    if envs is None:
+    problems, images = [], {}
+    if profile.sif is None:
         problems.append(
-            "the models have no environments folder: on a cluster each model "
-            "runs in the environment `chemsampler fetch` builds"
+            f"profile {name!r} has no 'sif': the folder of the models' images, as "
+            "the nodes see it (see docs/hpc.md)"
         )
+    elif inputs.versions:
+        try:
+            images = find_images(
+                inputs.versions, profile.local_path(profile.sif), "chemsampler fetch"
+            )
+        except ValueError as e:
+            problems.append(str(e))
     cluster = Cluster(profile)
     if not problems:
-        folders = [Path(run_dir).parent, inputs.models_dir, envs]
+        folders = [Path(run_dir).parent, Path(profile.local_path(profile.sif))]
         try:
             problems += cluster.preflight(folders)
         except RuntimeError as e:
@@ -437,4 +455,6 @@ def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
             f"cannot run on the cluster of profile {name!r}:\n  - "
             + "\n  - ".join(problems)
         )
-    return SlurmExecutor(profile, run_dir, cluster=cluster, say=say)
+    executor = SlurmExecutor(profile, run_dir, cluster=cluster, say=say)
+    executor.images = images
+    return executor

@@ -22,16 +22,28 @@ class Ran:
 
 
 class LocalExecutor:
-    """Run every model here, one call at a time (chemsampler's default)."""
+    """
+    Run every model here, one call at a time (chemsampler's default), from its
+    image in `folder` (default: `$CHEMSAMPLER_HOME/sif`, read at each call).
+    """
+
+    def __init__(self, folder=None):
+        self.folder = folder
+
+    def images(self):
+        """The folder the images are read from."""
+        from . import store
+
+        return self.folder if self.folder is not None else store.home() / "sif"
 
     def map(self, function, items) -> list:
         """`function` applied to each item, in order, one after another."""
         return [function(item) for item in items]
 
     def run_model(self, model, smiles_list: list[str]) -> Ran:
-        """Run a Hub model's `run.sh` on the SMILES (see `HubModel`)."""
+        """Run a Hub model's image on the SMILES (see `HubModel`)."""
         start = time.monotonic()
-        table = model.run_here(smiles_list)
+        table = model.run_here(smiles_list, self.images())
         return Ran(table, time.monotonic() - start)
 
     @contextlib.contextmanager

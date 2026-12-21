@@ -98,6 +98,66 @@ def read_record(folder, name: str) -> dict | None:
         return None
 
 
+#: Set in every model's process: the home folder is bound into the image, and
+#: packages in `~/.local` would otherwise shadow the image's own.
+_RUN_ENV = {"PYTHONNOUSERSITE": "1"}
+
+
+def find_images(versions: dict, folder, hint: str) -> dict[str, dict]:
+    """
+    The record of each model's image in `folder`, by model id.
+
+    Parameters
+    ----------
+    versions : dict
+        Each Hub model's major version, by model id.
+    folder : str or Path
+        The images' folder, as this machine sees it.
+    hint : str
+        The fetch command that gets the missing ones, e.g. `chemsampler fetch --local`.
+
+    Raises
+    ------
+    ValueError
+        Naming every model whose image (or its record) is not there.
+    """
+    found, missing = {}, []
+    for model_id, version in versions.items():
+        record = read_record(folder, image_name(model_id, version))
+        if record is None:
+            missing.append(f"{model_id} {version}")
+        else:
+            found[model_id] = record
+    if missing:
+        raise ValueError(f"no image in {folder} for {', '.join(missing)}: run `{hint}`")
+    return found
+
+
+def run_argv(image: str, framework: str, folder: str, output: str, env=None) -> list:
+    """
+    The command that runs a model's image on `folder/input.csv`, writing
+    `folder/<output>`: `singularity exec --cleanenv`, so nothing of the caller's
+    environment (a conda env, PYTHONPATH) reaches the model, with `folder` bound
+    in. Paths are as the machine that runs it sees them; `env` adds variables.
+    """
+    variables = ",".join(f"{k}={v}" for k, v in {**_RUN_ENV, **(env or {})}.items())
+    return [
+        "singularity",
+        "exec",
+        "--cleanenv",
+        "--bind",
+        folder,
+        "--env",
+        variables,
+        image,
+        "bash",
+        f"{framework}/run.sh",
+        framework,
+        f"{folder}/input.csv",
+        f"{folder}/{output}",
+    ]
+
+
 def remote(name: str, timeout: float = 30) -> Remote | None:
     """
     The image's ETag and size in the bucket, or None if it has no such image.

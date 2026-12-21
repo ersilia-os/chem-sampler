@@ -40,6 +40,7 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     import pandas as pd
 
     from ... import execution, runs
+    from ...hub.sif import find_images
     from ...optimize import hill_climb, write_results
 
     options = record["run"]
@@ -48,15 +49,21 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     start_time = time.time()
     try:
         cluster, job_alive = contextlib.nullcontext(), None
-        if hpc is not None:
+        if hpc is None:
+            images = find_images(
+                inputs.versions, execution.LocalExecutor().images(), FETCH_HERE
+            )
+        else:
             from ...hpc import prepare
 
             cluster = prepare(hpc, inputs, run_dir)  # checks first, submits nothing
+            images = cluster.images
             job_alive = cluster.job_alive
             click.echo(
                 f"Running every model on the cluster of profile {hpc!r}; jobs are "
                 "checked every 10 s (every 60 s once a step passes 5 min)."
             )
+        _note_images(record, images)
         if input_dir is not None:
             runs.start(run_dir, input_dir, record)
         if job_alive is not None:
@@ -118,6 +125,32 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     runs.set_status(run_dir, record, "finished")
     runs.release_lock(run_dir)
     _report(seeds, summaries, folders, elapsed, options["verbose"], run_dir)
+
+
+#: The command that fetches a local run's images.
+FETCH_HERE = "chemsampler fetch --local"
+
+
+def _note_images(record: dict, images: dict) -> None:
+    """
+    Record which image each Hub model runs from (`inputs.json`), saying so when
+    one changed since the run started (`fetch -f` replaced it): rounds from now
+    use the new one.
+    """
+    before = record.get("images", {})
+    now = {
+        model_id: {k: found[k] for k in ("image", "tag", "sha256")}
+        for model_id, found in images.items()
+    }
+    for model_id, image in now.items():
+        old = before.get(model_id)
+        if old is not None and old["sha256"] != image["sha256"]:
+            click.secho(
+                f"{model_id}: its image changed since this run started "
+                f"({old['tag']} -> {image['tag']}); the rounds from now use the new one",
+                fg="yellow",
+            )
+    record["images"] = now
 
 
 def detach_run(inputs, record: dict, run_dir, project_root, input_dir=None) -> None:

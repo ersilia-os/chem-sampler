@@ -240,16 +240,16 @@ When unsure whether something is the user's call, treat it as theirs and ask.
      With `--detach` the run itself becomes a job (the profile needs `env`):
      the command returns at once and the run is followed in its `run.log`.
 
-   Every Hub model runs from its clone, in its own conda environment, both of
-   which `chemsampler fetch` puts in the machine's store (`~/.chemsampler`, or
-   `$CHEMSAMPLER_HOME`, shared by every project; `chemsampler store` says where
-   it is and how to move it, `chemsampler catalog` lists what is there and
-   whether each environment is ready). If a model is missing, `run` says to use
-   `chemsampler fetch`: relay that and let the user decide whether to fetch it.
+   Every Hub model runs from its SIF image (`singularity exec --cleanenv`),
+   which `chemsampler fetch` downloads: into the cluster profile's `sif`
+   folder, or `$CHEMSAMPLER_HOME/sif` with `--local`. `inputs.json` records each
+   image's exact release and sha256. If an image is missing, `run` lists it and
+   says which `chemsampler fetch` to use: relay that and let the user decide
+   whether to fetch it.
 
 9. **Where the run lives.** Every run needs a project: if there is none,
    propose `chemsampler init -p <name>` (one per analysis; it refuses a folder
-   that exists, and records where the models go). Write the CSVs (and
+   that exists). Write the CSVs (and
    `smiles.csv` with the seeds) into its `input/` folder and let `run` pick its own dated folder under `runs/`,
    which also stores an `inputs.json` of what was resolved — no output folder
    to choose and nothing stale to inherit. Give `-p <project>` to every command

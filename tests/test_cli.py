@@ -8,18 +8,17 @@ import pandas as pd
 import pytest
 from click.testing import CliRunner
 
-from chemsampler import config
+from chemsampler import config, store
 from chemsampler.cli import cli
 from chemsampler.hub import catalog
-from chemsampler.hub.envs import write_marker
 
-from .conftest import make_project, make_rdkit_env
+from .conftest import make_image, make_project
 
 
 class FakeHubModel:
     """Stands in for HubModel so fake Hub models need no real Ersilia calls."""
 
-    def __init__(self, model_id, models_dir=None, envs_dir=None):
+    def __init__(self, model_id, version=None):
         self.model_id = model_id
         self.elapsed = 0.0
 
@@ -45,30 +44,25 @@ ANNOTATOR_HEADER = ["source", "model", "version", "cutoff", "direction", "priori
 QED = ["rdkit", "qed", "", "0.0", "higher", "primary"]
 
 
-def _fetch(models_dir, envs_dir, *model_ids):
-    """Make models look fetched: a clone folder and a finished environment each."""
+def _fetch(sif_dir, *model_ids):
+    """Make models look fetched for a local run: an image (v1) and its record each."""
     for model in model_ids:
-        (models_dir / model).mkdir(parents=True)
-        env = envs_dir / model
-        env.mkdir(parents=True)
-        write_marker(env, model=model)
+        make_image(sif_dir, model)
 
 
-def _inputs(tmp_path, annotators=(QED,), fetched=True, version="v1.0.0"):
+def _inputs(tmp_path, annotators=(QED,), fetched=True, version="v1"):
     """
     A project with these inputs (its two Hub models at `version`) and, unless
-    `fetched` is False, those models and the rdkit environment fetched into its
-    own folders.
+    `fetched` is False, their images in the test store.
     """
     root = tmp_path / "proj"
-    make_project(root, tmp_path / "models", tmp_path / "envs")
+    make_project(root)
     folder = root / "input"
     _write_csv(folder / "similarity.csv", ["model", "version"], [["eos8nyg", version]])
     _write_csv(folder / "generators.csv", ["model", "version"], [["eos9taz", version]])
     _write_csv(folder / "annotators.csv", ANNOTATOR_HEADER, list(annotators))
     if fetched:
-        _fetch(tmp_path / "models", tmp_path / "envs", "eos8nyg", "eos9taz")
-        make_rdkit_env(tmp_path / "envs")
+        _fetch(store.home() / "sif", "eos8nyg", "eos9taz")
     return root
 
 
@@ -181,8 +175,8 @@ def test_a_run_with_nothing_fetched_says_to_run_fetch(tmp_path):
     )
 
     assert result.exit_code == 1
-    assert "no models fetched yet" in result.output
-    assert "chemsampler fetch" in result.output
+    assert "no image in" in result.output and "eos9taz v1" in result.output
+    assert "run `chemsampler fetch --local`" in result.output
 
 
 def test_a_run_needs_a_seed(tmp_path):
@@ -220,7 +214,7 @@ def test_a_run_records_how_it_was_launched(tmp_path):
     assert result.exit_code == 0, result.output
     saved = json.loads((_run_dir(root) / "inputs.json").read_text())
     # the models are still there, with their versions
-    assert saved["similarity"] == [{"model": "eos8nyg", "version": "v1.0.0"}]
+    assert saved["similarity"] == [{"model": "eos8nyg", "version": "v1"}]
     assert saved["run"] == {
         "chemsampler_version": importlib.metadata.version("chemsampler"),
         "seeds": ["CCO"],
@@ -809,10 +803,8 @@ def test_annotate_a_single_in_house_model_needs_no_project(
     assert "cutoff" not in result.output
 
 
-def test_annotate_a_single_model_looks_in_the_project_given(tmp_path, monkeypatch):
-    root = tmp_path / "proj"
-    make_project(root, models=tmp_path / "mine", envs=tmp_path / "mine-envs")
-    monkeypatch.chdir(tmp_path)
+def test_annotate_a_single_hub_model_needs_its_version(tmp_path):
+    root = _inputs(tmp_path)
 
     result = CliRunner().invoke(
         cli,
@@ -820,23 +812,27 @@ def test_annotate_a_single_model_looks_in_the_project_given(tmp_path, monkeypatc
         + ["--smiles", "CCO"],
     )
 
-    # the project's folder, not the store: nothing is fetched there yet
     assert result.exit_code == 1
-    assert f"{tmp_path / 'mine'} does not exist" in result.output
+    assert "eos4zfy has no version: give its major version, e.g. v1" in result.output
 
 
-def test_annotate_a_single_model_that_was_not_fetched_says_to_fetch_it(tmp_path):
+def test_annotate_a_single_hub_model_runs_its_image(tmp_path, store_root, monkeypatch):
+    from chemsampler.hub.client import HubModel
+
+    monkeypatch.setattr("chemsampler.models.hub_annotator.HubModel", HubModel)
     root = _inputs(tmp_path)  # eos8nyg and eos9taz are fetched, eos4zfy is not
+    command = ["annotate", "-p", str(root), "--source", "ersilia"]
+    command += ["--model", "eos4zfy@v1", "--smiles", "CCO"]
 
-    result = CliRunner().invoke(
-        cli,
-        ["annotate", "-p", str(root), "--source", "ersilia", "--model", "eos4zfy"]
-        + ["--smiles", "CCO"],
-    )
+    missing = CliRunner().invoke(cli, command)
+    _fetch(store_root / "sif", "eos4zfy")
+    found = CliRunner().invoke(cli, command)
 
-    assert result.exit_code == 1
-    assert "no folder for ['eos4zfy']" in result.output
-    assert "chemsampler fetch" in result.output
+    assert missing.exit_code == 1
+    assert f"no image in {store_root / 'sif'} for eos4zfy v1" in missing.output
+    assert "run `chemsampler fetch --local eos4zfy@v1`" in missing.output
+    assert found.exit_code == 0, found.output
+    assert "eos4zfy: 1.0" in found.output
 
 
 def test_annotate_requires_smiles(tmp_path):
@@ -990,14 +986,13 @@ def _project(tmp_path, store_root, built=("eos9taz", "eos8nyg")):
     """
     A project, and the machine's store holding the models it uses.
 
-    The project owns the inputs and the results; the clones and the built
-    environments are in the store, which is where `fetch` puts them.
+    The project owns the inputs and the results; the images are in the store,
+    which is where `fetch --local` puts them.
     """
     root = tmp_path / "proj"
     make_project(root)
     _write_csv(root / "input" / "annotators.csv", ANNOTATOR_HEADER, [QED])
-    _fetch(store_root / "models", store_root / "envs", *built)
-    make_rdkit_env(store_root / "envs")
+    _fetch(store_root / "sif", *built)
     return root
 
 
@@ -1033,8 +1028,8 @@ def test_a_run_saves_what_it_resolved_next_to_its_results(
     assert result.exit_code == 0, result.output
     [round_dir] = list((root / "runs").iterdir())
     saved = json.loads((round_dir / "inputs.json").read_text())
-    assert saved["similarity"] == [{"model": "eos8nyg", "version": "live"}]
-    assert saved["generators"] == [{"model": "eos9taz", "version": "live"}]
+    assert saved["similarity"] == [{"model": "eos8nyg", "version": "v1"}]
+    assert saved["generators"] == [{"model": "eos9taz", "version": "v1"}]
     assert saved["annotators"] == [
         {
             "model": "qed",
@@ -1044,9 +1039,13 @@ def test_a_run_saves_what_it_resolved_next_to_its_results(
             "priority": "primary",
         }
     ]
-    # which models ran is recorded too: they are the machine's, not the project's
-    assert saved["path_to_envs"] == str(store_root / "envs")
-    assert saved["path_to_model_repositories"] == str(store_root / "models")
+    # which images ran is recorded too: the exact release and the file's sha256
+    assert saved["images"]["eos9taz"] == {
+        "image": "eos9taz_v1.sif",
+        "tag": "v1.0.0",
+        "sha256": "sha-eos9taz-v1.0.0",
+    }
+    assert "path_to_envs" not in saved
 
 
 def test_two_runs_in_a_row_get_separate_folders(tmp_path, store_root, monkeypatch):
@@ -1061,12 +1060,8 @@ def test_two_runs_in_a_row_get_separate_folders(tmp_path, store_root, monkeypatc
     assert len(list((root / "runs").iterdir())) == 2
 
 
-def test_a_model_without_a_built_environment_says_to_run_fetch(
-    tmp_path, store_root, monkeypatch
-):
-    root = _project(
-        tmp_path, store_root, built=["eos9taz"]
-    )  # eos8nyg: no clone, no env
+def test_a_model_without_an_image_says_to_run_fetch(tmp_path, store_root, monkeypatch):
+    root = _project(tmp_path, store_root, built=["eos9taz"])  # eos8nyg: no image
     monkeypatch.chdir(root)
 
     result = CliRunner().invoke(cli, ["run", "--local", "--seed-smiles", "CCO"])
@@ -1146,13 +1141,14 @@ def test_plain_fetch_asks_before_fetching_everything_listed(
 
 
 def test_fetch_refuses_versions_that_are_not_a_major_one(tmp_path, fetched):
-    root = _inputs(tmp_path)  # lists at v1.0.0
+    root = _inputs(tmp_path, version="v1.0.0")
 
     listed = _fetch_ids(root, "--local", "-f")
     bare = _fetch_ids(root, "eos9p57", "--local", "-f")
     tag = _fetch_ids(root, "eos9p57@v1.0.0", "--local", "-f")
 
-    assert listed.exit_code == 1 and "eos9taz: give its major version" in listed.output
+    assert listed.exit_code == 1
+    assert "eos9taz version 'v1.0.0': give its major version" in listed.output
     assert bare.exit_code == 1 and "e.g. eos9p57@v1 (got None)" in bare.output
     assert tag.exit_code == 1 and "(got 'v1.0.0')" in tag.output
     assert "versions" not in fetched
@@ -1228,7 +1224,7 @@ def test_a_role_without_ids_has_its_list_removed(tmp_path, fetched):
     assert result.exit_code == 0, result.output
     assert "similarity.csv: eos8nyg v1 -> none (file removed)" in result.output
     assert _ids(root, "similarity") is None  # a missing list is none
-    _fetch(tmp_path / "models", tmp_path / "envs", "eos9p57")
+    _fetch(tmp_path / "store" / "sif", "eos9p57")
     inputs = config.load_inputs(str(root / "chemsampler.json"))
     assert inputs.similarity == [] and inputs.generators is not None
 
@@ -1300,7 +1296,7 @@ def test_fetch_ids_say_where_annotators_csv_disagrees(tmp_path, fetched):
 def test_fetch_does_not_touch_the_store_when_the_inputs_are_wrong(
     tmp_path, store_root, fetched
 ):
-    root = _inputs(tmp_path, version="v1")
+    root = _inputs(tmp_path, fetched=False, version="v1")
     (root / "input" / "similarity.csv").unlink()
     (root / "input" / "generators.csv").unlink()
 

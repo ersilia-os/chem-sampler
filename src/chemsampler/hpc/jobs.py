@@ -1,8 +1,9 @@
 """One cluster job: its folder in the run, and the `job.sh` a node runs.
 
-A node needs neither conda nor chemsampler: a Hub model runs its `run.sh` with
-its own environment first on PATH (as `HubModel` does here). The output is written under another name and renamed when complete, so a job that is
-preempted and starts over never leaves half a file behind.
+A node needs only singularity: a Hub model runs from its SIF image, as
+`HubModel` does here, with the job's folder bound in. The output is written under
+another name and renamed when complete, so a job that is preempted and starts
+over never leaves half a file behind.
 """
 
 import re
@@ -12,17 +13,19 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..hub import sif
 from .slurm import JobState
+
+#: The image starts with a clean environment: the job's CPUs are passed in.
+_THREADS = {
+    name: "$threads"
+    for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
+}
 
 _HEADER = """#!/bin/bash
 # Written by chemsampler: {what}, on {count} molecule(s).
 set -euo pipefail
-unset PYTHONPATH
-export PATH={env}/bin:"$PATH"
-export LD_LIBRARY_PATH={env}/lib${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}
-export PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1
 threads=${{SLURM_CPUS_PER_TASK:-1}}
-export OMP_NUM_THREADS=$threads MKL_NUM_THREADS=$threads OPENBLAS_NUM_THREADS=$threads
 cd {folder}
 rm -f output.csv output.partial.csv
 """
@@ -72,28 +75,30 @@ def stage_folder(run_dir, number: int, label: str) -> Path:
     return Path(run_dir) / "jobs" / f"{number:02d}-{word}"
 
 
-def write_model_job(job: Job, model, smiles_list: list[str], where=str) -> None:
+def write_model_job(
+    job: Job, model, smiles_list: list[str], images, there: str, where=str
+) -> None:
     """
-    The input and `job.sh` of a Hub model's job (see `HubModel.files`); `where`
-    gives a path as the cluster sees it (`Profile.cluster_path`).
+    The input and `job.sh` of a Hub model's job: its image, read from `images`
+    here and from `there` on the cluster; `where` gives a path as the cluster
+    sees it (`Profile.cluster_path`).
     """
-    framework, run_sh, app = model.files()
-    env = model.env_dir()
-    if env is None:
-        raise RuntimeError(
-            f"{model.model_id}: a cluster job needs the environment "
-            "`chemsampler fetch` builds; this model has none"
-        )
+    _, record = model.image(images)
+    image = f"{there.rstrip('/')}/{sif.image_name(model.model_id, model.version)}"
     _write_input(job, smiles_list)
     q = shlex.quote
+    folder = where(job.folder)
     script = _HEADER.format(
-        what=model.model_id,
-        count=len(smiles_list),
-        env=q(where(env)),
-        folder=q(where(job.folder)),
+        what=model.model_id, count=len(smiles_list), folder=q(folder)
     )
-    run_sh, framework, app = where(run_sh), where(framework), where(app)
-    script += f"bash {q(run_sh)} {q(framework)} input.csv output.partial.csv {q(app)}\n"
+    argv = sif.run_argv(
+        image, record["framework"], folder, "output.partial.csv", env=_THREADS
+    )
+    variables = argv.index("--env") + 1  # double quotes: bash expands $threads
+    script += (
+        " ".join(f'"{a}"' if k == variables else q(a) for k, a in enumerate(argv))
+        + "\n"
+    )
     _finish_script(job, script)
 
 

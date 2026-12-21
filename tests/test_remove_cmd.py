@@ -20,7 +20,7 @@ def _no_hub_check(monkeypatch):
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """A project whose template uses eos9taz, eos8nyg and eos4zfy (all live)."""
+    """A project whose template uses eos9taz, eos8nyg and eos4zfy (all v1)."""
     make_project(tmp_path / "proj")
     monkeypatch.chdir(tmp_path / "proj")
     return tmp_path / "proj"
@@ -311,7 +311,7 @@ def test_unused_keeps_the_rdkit_environment_when_an_annotator_needs_it(
 ):
     (project / "input" / "annotators.csv").write_text(
         "source,model,version,cutoff,direction,priority\n"
-        "ersilia,eos4zfy,live,0.5,higher,primary\n"
+        "ersilia,eos4zfy,v1,0.5,higher,primary\n"
         "rdkit,qed,,0.5,higher,guard-rail\n"
     )
     make_rdkit_env(store_root / "envs")

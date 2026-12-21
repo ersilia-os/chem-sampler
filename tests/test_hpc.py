@@ -26,9 +26,8 @@ from chemsampler.hpc.slurm import (
     parse_states,
     sbatch_argv,
 )
-from chemsampler.hub.envs import write_marker
 
-from .conftest import make_project, make_rdkit_env
+from .conftest import make_image, make_project
 
 # --- fake models that a "node" (bash) can run -----------------------------------------
 
@@ -44,21 +43,21 @@ RUN_SH = {
 }
 ANNOTATORS = (
     "source,model,version,cutoff,direction,priority\n"
-    "ersilia,eos4zfy,v1.0.0,1000,higher,primary\n"
+    "ersilia,eos4zfy,v1,1000,higher,primary\n"
     "rdkit,qed,,0-1,range,guard-rail\n"
 )
 PROFILES = {"test": {"partition": "fake", "nodes": ["node-a", "node-b"]}}
 
 
 def _fake_models(store_root, run_sh=RUN_SH):
+    """Each model's image in `store_root/sif`: the profile's and a local run's."""
     for model, body in run_sh.items():
-        framework = store_root / "models" / model / "model" / "framework"
-        framework.mkdir(parents=True)
-        (framework / "run.sh").write_text(body)
-        env = store_root / "envs" / model
-        (env / "bin").mkdir(parents=True)
-        write_marker(env, model=model)
-    make_rdkit_env(store_root / "envs")
+        make_image(store_root / "sif", model, run_sh="#!/bin/bash\n" + body)
+
+
+def _run_sh(store_root, model):
+    """The run.sh a fake image of `_fake_models` runs."""
+    return store_root / "sif" / ".frameworks" / f"{model}_v1" / "run.sh"
 
 
 @pytest.fixture
@@ -68,9 +67,10 @@ def project(tmp_path, store_root, monkeypatch):
     _fake_models(store_root)
     root = tmp_path / "proj"
     make_project(root)
-    (root / "input" / "generators.csv").write_text("model,version\neos9taz,v1.0.0\n")
+    (root / "input" / "generators.csv").write_text("model,version\neos9taz,v1\n")
     (root / "input" / "annotators.csv").write_text(ANNOTATORS)
-    (store_root / "hpc.json").write_text(json.dumps(PROFILES))
+    profiles = {"test": {**PROFILES["test"], "sif": str(store_root / "sif")}}
+    (store_root / "hpc.json").write_text(json.dumps(profiles))
     monkeypatch.setattr(executor_module, "_FAST_CHECK_SECONDS", 0.01)
     monkeypatch.setattr(executor_module, "_SLOW_CHECK_SECONDS", 0.01)
     return root
@@ -257,8 +257,7 @@ def test_a_failed_job_stops_the_run_cancels_the_rest_and_keeps_finished_rounds(
         'n=$(cat "$1/count" 2>/dev/null || echo 0); echo $((n+1)) > "$1/count"\n'
         '[ "$n" -ge 1 ] && { echo "boom: out of memory" >&2; exit 1; }\n'
     )
-    run_sh = store_root / "models" / "eos9taz" / "model" / "framework" / "run.sh"
-    run_sh.write_text(fail_twice + RUN_SH["eos9taz"])
+    _run_sh(store_root, "eos9taz").write_text(fail_twice + RUN_SH["eos9taz"])
     cluster.hold = lambda f: "round2" in str(f) and f.name == "eos8nyg"
 
     result = _run(project, "--hpc", "test")
@@ -614,16 +613,52 @@ def test_problems_found_before_the_run_are_listed_and_nothing_is_sent(project, c
     assert "no node node-b" in result.output
     assert "the cluster cannot see /somewhere" in result.output
     assert cluster.argvs == [] and _runs(project) == []
-    [folders] = cluster.preflights  # the runs, models and envs
-    assert any(f.endswith("runs") for f in folders)
-    assert not any(f.endswith("rdkit") for f in folders)
+    [folders] = cluster.preflights  # the runs and the images
+    assert sorted(Path(f).name for f in folders) == ["runs", "sif"]
 
 
-def test_rdkit_annotators_need_no_environment_on_the_cluster(
+def test_a_cluster_run_needs_every_image_in_the_profile_s_folder(
     project, cluster, store_root
 ):
-    (store_root / "envs" / "rdkit" / ".chemsampler-env.json").unlink()
+    (store_root / "sif" / "eos8nyg_v1.sif").unlink()
 
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 1
+    assert f"no image in {store_root / 'sif'} for eos8nyg v1" in result.output
+    assert "run `chemsampler fetch`" in result.output
+    assert cluster.argvs == [] and _runs(project) == []
+
+
+def test_a_cluster_run_needs_the_profile_s_sif(project, cluster, store_root):
+    (store_root / "hpc.json").write_text(json.dumps(PROFILES))
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 1 and "profile 'test' has no 'sif'" in result.output
+    assert cluster.argvs == []
+
+
+def test_a_job_runs_its_image_from_the_cluster_s_folder(project, cluster, store_root):
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 0, result.output
+    [job_sh] = [f / "job.sh" for f in cluster.folders.values() if f.name == "eos9taz"][
+        :1
+    ]
+    line = job_sh.read_text().splitlines()[-2]  # before the rename
+    image = store_root / "sif" / "eos9taz_v1.sif"
+    assert line.startswith(f"singularity exec --cleanenv --bind {job_sh.parent} ")
+    assert (
+        '--env "PYTHONNOUSERSITE=1,OMP_NUM_THREADS=$threads,MKL_NUM_THREADS=$threads,'
+        'OPENBLAS_NUM_THREADS=$threads"' in line
+    )
+    assert f" {image} bash " in line and line.endswith("/output.partial.csv")
+    saved = json.loads((_runs(project)[0] / "inputs.json").read_text())
+    assert saved["images"]["eos9taz"]["tag"] == "v1.0.0"
+
+
+def test_rdkit_annotators_are_not_cluster_jobs(project, cluster, store_root):
     result = _run(project, "--hpc", "test")
 
     assert result.exit_code == 0, result.output
@@ -635,7 +670,7 @@ def test_a_tanimoto_annotator_is_scored_here_with_local_values(
 ):
     (project / "input" / "annotators.csv").write_text(
         "source,model,version,cutoff,direction,priority\n"
-        "ersilia,eos4zfy,v1.0.0,1000,higher,primary\n"
+        "ersilia,eos4zfy,v1,1000,higher,primary\n"
         "rdkit,tanimoto,,0-1,range,guard-rail\n"
     )
 
@@ -693,7 +728,9 @@ def test_fetch_on_the_cluster_downloads_each_image_as_a_job(
     assert again.exit_code == 0 and "eos9taz v1: present (v1.2.0)" in again.output
 
 
-def test_fetch_on_the_cluster_needs_a_sif_folder(project, cluster):
+def test_fetch_on_the_cluster_needs_a_sif_folder(project, cluster, store_root):
+    (store_root / "hpc.json").write_text(json.dumps(PROFILES))  # no sif
+
     result = CliRunner().invoke(cli, ["fetch", "-p", str(project), "eos9taz@v1", "-f"])
 
     assert result.exit_code == 1
@@ -1005,11 +1042,10 @@ def test_a_job_that_stops_halfway_leaves_no_output(tmp_path):
     from chemsampler.hub.client import HubModel
 
     _fake_models(tmp_path, {"eos9taz": 'echo smi_0 > "$3"\nexit 1\n'})
-    model = HubModel(
-        "eos9taz", models_dir=str(tmp_path / "models"), envs_dir=str(tmp_path / "envs")
-    )
+    model = HubModel("eos9taz", "v1")
     job = Job("Round 1 · sampling", "eos9taz", tmp_path / "job")
-    write_model_job(job, model, ["CCO"])
+    sif = tmp_path / "sif"
+    write_model_job(job, model, ["CCO"], images=sif, there=str(sif))
 
     ran = subprocess.run(["bash", str(job.folder / "job.sh")], check=False)
 

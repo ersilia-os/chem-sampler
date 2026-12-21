@@ -11,12 +11,11 @@ from chemsampler.config import (
     load_inputs,
     plan_fetch,
 )
-from chemsampler.hub.envs import env_path, write_marker
 from chemsampler.models.annotator import MolecularWeightAnnotator, QEDAnnotator
 from chemsampler.models.hub_annotator import HubAnnotator
 from chemsampler.models.similarity import HubSimilarity
 
-from .conftest import make_project, make_rdkit_env
+from .conftest import make_project
 
 ANNOTATOR_HEADER = [
     "source",
@@ -28,7 +27,7 @@ ANNOTATOR_HEADER = [
     "column",
 ]
 ANNOTATOR_ROWS = [
-    ["ersilia", "eos4zfy", "v1.0.0", "0.5", "higher", "primary", ""],
+    ["ersilia", "eos4zfy", "v1", "0.5", "higher", "primary", ""],
     ["rdkit", "mw", "", "250-450", "range", "guard-rail", ""],
     ["rdkit", "qed", "", "0.3", "higher", "guard-rail", ""],
 ]
@@ -42,24 +41,6 @@ def hub(monkeypatch):
     return calls
 
 
-@pytest.fixture(autouse=True)
-def models_fetched(request, monkeypatch):
-    """
-    Take every Hub model as fetched, wherever it is
-    looked for, so the tests of the inputs need no clones. The tests of those
-    checks ask for `real_fetch_check`.
-    """
-    if "real_fetch_check" in request.fixturenames:
-        return
-    monkeypatch.setattr(config, "_check_repositories", str)
-    monkeypatch.setattr(config, "_check_model_folders", lambda *args: None)
-
-
-@pytest.fixture
-def real_fetch_check():
-    """Keep the real check that every Hub model was fetched (see `models_fetched`)."""
-
-
 def _write_csv(path, header, rows):
     with open(path, "w", newline="") as f:
         writer = csv.writer(f)
@@ -71,11 +52,11 @@ def _write_csv(path, header, rows):
 def inputs_dir(tmp_path):
     folder = tmp_path / "inputs"
     folder.mkdir()
-    _write_csv(folder / "similarity.csv", ["model", "version"], [["eos8nyg", "v1.0.0"]])
+    _write_csv(folder / "similarity.csv", ["model", "version"], [["eos8nyg", "v1"]])
     _write_csv(
         folder / "generators.csv",
         ["model", "version"],
-        [["eos9taz", "v1.0.0"], ["eos80sj", "v1.0.0"]],
+        [["eos9taz", "v1"], ["eos80sj", "v1"]],
     )
     _write_csv(folder / "annotators.csv", ANNOTATOR_HEADER, ANNOTATOR_ROWS)
     return folder
@@ -130,7 +111,7 @@ def test_annotators_are_required_and_the_error_says_where(inputs_dir):
 def test_similarity_and_generators_are_each_optional(inputs_dir, hub):
     (inputs_dir / "similarity.csv").unlink()
     without_similarity = _load(inputs_dir)
-    (inputs_dir / "similarity.csv").write_text("model,version\neos8nyg,v1.0.0\n")
+    (inputs_dir / "similarity.csv").write_text("model,version\neos8nyg,v1\n")
     (inputs_dir / "generators.csv").unlink()
     without_generators = _load(inputs_dir)
 
@@ -185,7 +166,7 @@ def test_a_project_marker_given_as_the_config_gets_the_project_folders(
 
 def test_a_flag_overrides_the_config_and_the_folder(inputs_dir, tmp_path):
     other = tmp_path / "other.csv"
-    _write_csv(other, ["model", "version"], [["eos8vud", "v1.0.0"]])
+    _write_csv(other, ["model", "version"], [["eos8vud", "v1"]])
 
     inputs = _load(inputs_dir, generators=str(other))
 
@@ -271,14 +252,28 @@ def test_a_hub_model_without_a_version_is_refused_with_where_to_find_one(inputs_
     _write_csv(
         inputs_dir / "generators.csv",
         ["model", "version"],
-        [["eos9taz", "v1.0.0"], ["eos80sj", " "]],
+        [["eos9taz", "v1"], ["eos80sj", " "]],
     )
 
     with pytest.raises(
         ValueError, match=r"generators.csv row 2: eos80sj has no version"
     ):
         _load(inputs_dir)
-    with pytest.raises(ValueError, match=r"github.com/ersilia-os/eos80sj/releases"):
+    with pytest.raises(ValueError, match=r"give its major version, e.g. v1"):
+        _load(inputs_dir)
+
+
+@pytest.mark.parametrize("version", ["v1.1.0", "live", "1", "v0"])
+def test_a_version_must_be_a_major_one(inputs_dir, version):
+    _write_csv(
+        inputs_dir / "generators.csv", ["model", "version"], [["eos9taz", version]]
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=rf"generators.csv row 1: eos9taz version '{version}': give its major "
+        "version, e.g. v1",
+    ):
         _load(inputs_dir)
 
 
@@ -290,7 +285,7 @@ def test_an_annotator_s_version_rules_depend_on_its_source(inputs_dir):
 
     rows = [
         ANNOTATOR_ROWS[0],
-        ["rdkit", "mw", "v1.0.0", "0", "higher", "guard-rail", ""],
+        ["rdkit", "mw", "v1", "0", "higher", "guard-rail", ""],
     ]
     _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
     with pytest.raises(ValueError, match=r"\(mw\): an rdkit annotator has no version"):
@@ -298,13 +293,13 @@ def test_an_annotator_s_version_rules_depend_on_its_source(inputs_dir):
 
 
 def test_one_model_with_two_versions_is_refused(inputs_dir):
-    rows = [["ersilia", "eos9taz", "v2.0.0", "0.5", "higher", "primary", ""]]
+    rows = [["ersilia", "eos9taz", "v2", "0.5", "higher", "primary", ""]]
     _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
 
     with pytest.raises(
         ValueError,
-        match=r"eos9taz is listed with two versions: v1.0.0 \(generators\) and "
-        r"v2.0.0 \(annotators\)",
+        match=r"eos9taz is listed with two versions: v1 \(generators\) and "
+        r"v2 \(annotators\)",
     ):
         _load(inputs_dir)
 
@@ -312,24 +307,24 @@ def test_one_model_with_two_versions_is_refused(inputs_dir):
 def test_versions_are_recorded_with_each_model(inputs_dir):
     described = _load(inputs_dir).describe()
 
-    assert described["similarity"] == [{"model": "eos8nyg", "version": "v1.0.0"}]
-    assert described["generators"][1] == {"model": "eos80sj", "version": "v1.0.0"}
+    assert described["similarity"] == [{"model": "eos8nyg", "version": "v1"}]
+    assert described["generators"][1] == {"model": "eos80sj", "version": "v1"}
     by_model = {a["model"]: a["version"] for a in described["annotators"]}
-    assert by_model == {"eos4zfy": "v1.0.0", "mw": None, "qed": None}
+    assert by_model == {"eos4zfy": "v1", "mw": None, "qed": None}
 
 
 def test_blank_rows_are_skipped_and_repeats_rejected(inputs_dir):
     _write_csv(
         inputs_dir / "generators.csv",
         ["model", "version"],
-        [["eos9taz", "v1.0.0"], ["", ""], [" ", " "]],
+        [["eos9taz", "v1"], ["", ""], [" ", " "]],
     )
     assert [g.model_id for g in _load(inputs_dir).generators.generators] == ["eos9taz"]
 
     _write_csv(
         inputs_dir / "generators.csv",
         ["model", "version"],
-        [["eos9taz", "v1.0.0"], ["eos9taz", "v1.0.0"]],
+        [["eos9taz", "v1"], ["eos9taz", "v1"]],
     )
     with pytest.raises(ValueError, match="more than once"):
         _load(inputs_dir)
@@ -346,7 +341,7 @@ def test_several_similarity_models_are_all_loaded(inputs_dir):
     _write_csv(
         inputs_dir / "similarity.csv",
         ["model", "version"],
-        [["eos8nyg", "v1.0.0"], ["eos1bgt", "v1.0.0"]],
+        [["eos8nyg", "v1"], ["eos1bgt", "v1"]],
     )
 
     inputs = _load(inputs_dir)
@@ -389,7 +384,7 @@ def test_a_weight_column_is_refused(inputs_dir):
 
 
 def test_a_primary_without_a_cutoff_is_recorded_as_null(inputs_dir):
-    rows = [["ersilia", "eos4zfy", "v1.0.0", "nan", "lower", "primary", ""]]
+    rows = [["ersilia", "eos4zfy", "v1", "nan", "lower", "primary", ""]]
     _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
 
     inputs = _load(inputs_dir)
@@ -408,7 +403,7 @@ def test_an_annotator_cannot_be_listed_twice(inputs_dir):
 
 def test_column_reaches_the_hub_annotator(inputs_dir):
     header = ["source", "model", "version", "cutoff", "direction", "priority", "column"]
-    rows = [["ersilia", "eos4zfy", "v1.0.0", "0.5", "higher", "primary", "score"]]
+    rows = [["ersilia", "eos4zfy", "v1", "0.5", "higher", "primary", "score"]]
     _write_csv(inputs_dir / "annotators.csv", header, rows)
 
     spec = _load(inputs_dir).annotators[0]
@@ -419,13 +414,13 @@ def test_column_reaches_the_hub_annotator(inputs_dir):
 # --- the config file ----------------------------------------------------------------
 
 INLINE = {
-    "similarity": [{"model": "eos8nyg", "version": "v1.0.0"}],
-    "generators": [{"model": "eos9taz", "version": "v1.0.0"}],
+    "similarity": [{"model": "eos8nyg", "version": "v1"}],
+    "generators": [{"model": "eos9taz", "version": "v1"}],
     "annotators": [
         {
             "source": "ersilia",
             "model": "eos4zfy",
-            "version": "v1.0.0",
+            "version": "v1",
             "cutoff": 0.5,
             "direction": "higher",
             "priority": "primary",
@@ -465,7 +460,7 @@ def test_config_paths_are_relative_to_the_config_file_not_the_cwd(
     _write_csv(
         config_dir / "models" / "generators.csv",
         ["model", "version"],
-        [["eos9taz", "v1.0.0"]],
+        [["eos9taz", "v1"]],
     )
     path = _write_config(
         config_dir / "config.json",
@@ -542,71 +537,6 @@ def test_inline_annotator_errors_say_which_entry(tmp_path):
 # --- model repositories and the Hub -------------------------------------------------
 
 
-def test_nothing_fetched_says_to_run_fetch(inputs_dir, hub, real_fetch_check):
-    with pytest.raises(ValueError, match=r"no models fetched yet.*chemsampler fetch"):
-        _load(inputs_dir)
-
-    assert hub == []  # a cheap local check comes before the network one
-
-
-def test_models_are_looked_for_in_the_store_when_no_folder_is_named(
-    inputs_dir, store_root, fake_fetch, real_fetch_check
-):
-    fake_fetch("eos9taz", "eos80sj", "eos8nyg", "eos4zfy")
-    make_rdkit_env(store_root / "envs")
-
-    inputs = _load(inputs_dir)
-
-    assert inputs.models_dir == str(store_root / "models")
-    assert inputs.envs_dir == str(store_root / "envs")
-
-
-def test_a_folder_named_alone_is_models_without_environments(
-    inputs_dir, tmp_path, real_fetch_check
-):
-    repos = tmp_path / "bundles"
-    for model in ("eos9taz", "eos80sj", "eos8nyg", "eos4zfy"):
-        (repos / model).mkdir(parents=True)
-    # no environments folder, so no rdkit environment: Hub annotators only
-    _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, ANNOTATOR_ROWS[:1])
-
-    inputs = _load(inputs_dir, path_to_model_repositories=str(repos))
-
-    # models fetched by `ersilia fetch` bring their own interpreter: the store's
-    # environments must not be required of them
-    assert inputs.models_dir == str(repos) and inputs.envs_dir is None
-
-
-def test_the_repositories_folder_must_exist(inputs_dir, tmp_path, real_fetch_check):
-    with pytest.raises(ValueError, match="does not exist"):
-        _load(
-            inputs_dir,
-            path_to_model_repositories=str(tmp_path / "nowhere"),
-        )
-
-
-def test_every_missing_model_folder_is_listed(inputs_dir, tmp_path, real_fetch_check):
-    repos = tmp_path / "repos"
-    (repos / "eos9taz").mkdir(parents=True)
-
-    with pytest.raises(ValueError) as error:
-        _load(inputs_dir, path_to_model_repositories=str(repos))
-
-    assert "['eos80sj', 'eos8nyg', 'eos4zfy']" in str(error.value)
-
-
-def test_loads_when_every_model_folder_is_there(inputs_dir, tmp_path, real_fetch_check):
-    repos = tmp_path / "repos"
-    for model in ("eos9taz", "eos80sj", "eos8nyg", "eos4zfy"):
-        (repos / model).mkdir(parents=True)
-    _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, ANNOTATOR_ROWS[:1])
-
-    inputs = _load(inputs_dir, path_to_model_repositories=str(repos))
-
-    assert inputs.models_dir == str(repos)
-    assert inputs.generators.generators[0]._hub_model.models_dir == str(repos)
-
-
 def test_a_malformed_input_never_reaches_the_hub(inputs_dir, hub):
     _write_csv(inputs_dir / "generators.csv", ["generator_id"], [["eos9taz"]])
 
@@ -639,12 +569,9 @@ def test_load_annotators_reads_nothing_else(inputs_dir, hub):
     assert hub == [{"generators": [], "similarity": [], "annotators": ["eos4zfy"]}]
 
 
-def test_in_house_annotators_need_no_repositories(
-    inputs_dir, store_root, real_fetch_check
-):
+def test_in_house_annotators_need_nothing_fetched(inputs_dir, store_root):
     rows = [["rdkit", "mw", "", "250", "higher", "primary", ""]]
     _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
-    make_rdkit_env(store_root / "envs")
 
     specs = load_annotators(path_to_models=str(inputs_dir))
 
@@ -657,8 +584,9 @@ def test_in_house_annotators_need_no_repositories(
 def test_build_annotator_dispatches_on_source():
     assert isinstance(build_annotator("rdkit", "mw"), MolecularWeightAnnotator)
     assert isinstance(build_annotator("rdkit", "qed"), QEDAnnotator)
-    hub_annotator = build_annotator("ersilia", "eos4zfy", "score", models_dir="models")
+    hub_annotator = build_annotator("ersilia", "eos4zfy", "score", version="v1")
     assert isinstance(hub_annotator, HubAnnotator) and hub_annotator.column == "score"
+    assert hub_annotator._hub_model.version == "v1"
 
 
 def test_build_annotator_rejects_unknown_names():
@@ -680,13 +608,10 @@ def test_inside_a_project_its_marker_file_is_the_config(
     inputs = load_inputs()
 
     assert inputs.similarity[0].model_id == "eos8nyg"
-    # results are the project's; the models are the machine's
     assert inputs.runs_dir == str((tmp_path / "proj" / "runs").resolve())
-    assert inputs.models_dir == str(store_root / "models")
-    assert inputs.envs_dir == str(store_root / "envs")
 
 
-def test_a_project_made_before_the_store_keeps_its_own_models(tmp_path, monkeypatch):
+def test_a_project_of_chemsampler_0_1_is_explained(tmp_path, monkeypatch):
     root = tmp_path / "old-project"
     make_project(root)
     (root / "chemsampler.json").write_text(
@@ -701,19 +626,12 @@ def test_a_project_made_before_the_store_keeps_its_own_models(tmp_path, monkeypa
     )
     monkeypatch.chdir(root)
 
-    inputs = load_inputs()
-
-    assert inputs.models_dir == str(root.resolve() / "models")
-    assert inputs.envs_dir == str(root.resolve() / "envs")
-
-
-def test_a_flag_overrides_a_project_folder(tmp_path, monkeypatch):
-    make_project(tmp_path)
-    monkeypatch.chdir(tmp_path)
-
-    inputs = load_inputs(path_to_envs=str(tmp_path / "elsewhere"))
-
-    assert inputs.envs_dir == str(tmp_path / "elsewhere")
+    with pytest.raises(
+        ValueError,
+        match=r"names path_to_model_repositories, path_to_envs, which chemsampler "
+        r"no longer uses.*Delete those keys",
+    ):
+        load_inputs()
 
 
 def test_an_explicit_config_ignores_the_project(tmp_path, store_root, monkeypatch):
@@ -724,71 +642,12 @@ def test_an_explicit_config_ignores_the_project(tmp_path, store_root, monkeypatc
     inputs = load_inputs(config=path)
 
     assert inputs.runs_dir is None  # the project's results folder is not used
-    assert inputs.envs_dir == str(store_root / "envs")  # the machine's models still are
-
-
-# --- environments built by fetch ----------------------------------------------------
-
-
-def _repositories(tmp_path, built):
-    repos, envs = tmp_path / "repos", tmp_path / "envs"
-    for model in ("eos9taz", "eos80sj", "eos8nyg", "eos4zfy"):
-        (repos / model).mkdir(parents=True)
-    for model in built:
-        env_path(envs, model).mkdir(parents=True)
-        write_marker(env_path(envs, model), model=model)
-    return repos, envs
-
-
-def test_a_missing_or_unfinished_environment_says_to_run_fetch(
-    inputs_dir, tmp_path, real_fetch_check
-):
-    repos, envs = _repositories(tmp_path, built=["eos9taz", "eos80sj", "eos8nyg"])
-    env_path(envs, "eos4zfy").mkdir()  # started, never marked complete
-
-    with pytest.raises(ValueError, match=r"no complete environment for \['eos4zfy'\]"):
-        _load(
-            inputs_dir,
-            path_to_model_repositories=str(repos),
-            path_to_envs=str(envs),
-        )
-
-
-def test_complete_environments_pass_the_check(inputs_dir, tmp_path, real_fetch_check):
-    repos, envs = _repositories(
-        tmp_path, built=["eos9taz", "eos80sj", "eos8nyg", "eos4zfy"]
-    )
-    make_rdkit_env(envs)
-
-    inputs = _load(
-        inputs_dir,
-        path_to_model_repositories=str(repos),
-        path_to_envs=str(envs),
-    )
-
-    assert inputs.envs_dir == str(envs)
-
-
-def test_a_missing_clone_with_environments_in_use_says_to_run_fetch(
-    inputs_dir, tmp_path, real_fetch_check
-):
-    repos, envs = _repositories(tmp_path, built=[])
-    (repos / "eos80sj").rmdir()
-
-    with pytest.raises(
-        ValueError, match=r"no folder for \['eos80sj'\].*chemsampler fetch"
-    ):
-        _load(
-            inputs_dir,
-            path_to_model_repositories=str(repos),
-            path_to_envs=str(envs),
-        )
 
 
 # --- what fetch needs ---------------------------------------------------------------
 
 
-def test_plan_fetch_lists_each_hub_model_once_and_targets_the_store(
+def test_plan_fetch_lists_each_hub_model_once_at_its_version(
     tmp_path, store_root, monkeypatch, hub
 ):
     make_project(tmp_path / "proj")
@@ -796,134 +655,35 @@ def test_plan_fetch_lists_each_hub_model_once_and_targets_the_store(
     _write_csv(
         tmp_path / "proj" / "input" / "generators.csv",
         ["model", "version"],
-        [["eos9taz", "v5.0.0"], ["eos8nyg", "live"]],
+        [["eos9taz", "v5"], ["eos8nyg", "v1"]],
     )
 
     plan = plan_fetch()
 
     assert plan.model_ids == ("eos9taz", "eos8nyg", "eos4zfy")  # eos8nyg only once
-    # a tag where generators.csv gives one; live from init's templates
-    assert plan.versions == {"eos9taz": "v5.0.0", "eos8nyg": "live", "eos4zfy": "live"}
-    assert plan.models_dir == store_root / "models"
-    assert plan.envs_dir == store_root / "envs"
-    assert plan.logs_dir == store_root / "logs"
+    assert plan.versions == {"eos9taz": "v5", "eos8nyg": "v1", "eos4zfy": "v1"}
     assert hub[0]["annotators"] == ["eos4zfy"]
+    assert not store_root.exists()  # nothing made yet
 
 
-def test_plan_fetch_needs_no_folder_to_exist(inputs_dir, tmp_path):
-    plan = plan_fetch(
-        path_to_models=str(inputs_dir),
-        path_to_model_repositories=str(tmp_path / "new" / "models"),
-        path_to_envs=str(tmp_path / "new" / "envs"),
-    )
-
-    assert plan.model_ids == ("eos9taz", "eos80sj", "eos8nyg", "eos4zfy")
-
-
-def test_plan_fetch_outside_a_project_still_has_somewhere_to_put_models(
-    inputs_dir, store_root, tmp_path, monkeypatch
-):
-    monkeypatch.chdir(tmp_path)
-
-    plan = plan_fetch(path_to_models=str(inputs_dir))
-
-    assert plan.models_dir == store_root / "models"
-    assert plan.envs_dir == store_root / "envs"
-
-
-def test_plan_fetch_follows_chemsampler_home(inputs_dir, tmp_path, monkeypatch):
-    monkeypatch.setenv("CHEMSAMPLER_HOME", str(tmp_path / "shared"))
-
-    plan = plan_fetch(path_to_models=str(inputs_dir))
-
-    assert plan.models_dir == tmp_path / "shared" / "models"
-    assert plan.envs_dir == tmp_path / "shared" / "envs"
-    assert plan.logs_dir == tmp_path / "shared" / "logs"
-
-
-def test_plan_fetch_puts_logs_beside_clones_the_user_named(inputs_dir, tmp_path):
-    plan = plan_fetch(
-        path_to_models=str(inputs_dir),
-        path_to_model_repositories=str(tmp_path / "mine" / "clones"),
-        path_to_envs=str(tmp_path / "mine" / "envs"),
-    )
-
-    assert plan.logs_dir == tmp_path / "mine" / "logs"
-
-
-def test_plan_fetch_lists_the_rdkit_annotators_but_never_builds_their_env(inputs_dir):
+def test_plan_fetch_lists_the_rdkit_annotators(inputs_dir):
     plan = config.plan_fetch(path_to_models=str(inputs_dir))
-    assert plan.rdkit_annotators == ("mw", "qed") and not plan.rdkit
+    assert plan.rdkit_annotators == ("mw", "qed")
 
-    rows = [["ersilia", "eos4zfy", "v1.0.0", "0.5", "higher", "primary", ""]]
+    rows = [["ersilia", "eos4zfy", "v1", "0.5", "higher", "primary", ""]]
     _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
     assert config.plan_fetch(path_to_models=str(inputs_dir)).rdkit_annotators == ()
 
 
-def test_rdkit_annotators_need_no_environment(
-    inputs_dir, store_root, fake_fetch, real_fetch_check
-):
-    fake_fetch("eos9taz", "eos80sj", "eos8nyg", "eos4zfy")
-
+def test_rdkit_annotators_need_no_environment(inputs_dir):
     [_, mw, _] = load_inputs(path_to_models=str(inputs_dir)).annotators
 
     assert mw.annotator.score(["CCO"]) == {"CCO": pytest.approx(46.069, abs=1e-3)}
 
 
-def test_a_clone_not_at_its_listed_release_is_refused(inputs_dir, tmp_path):
-    import os
-    import subprocess
-
-    env = {
-        **os.environ,
-        "GIT_AUTHOR_NAME": "t",
-        "GIT_AUTHOR_EMAIL": "t@t",
-        "GIT_COMMITTER_NAME": "t",
-        "GIT_COMMITTER_EMAIL": "t@t",
-    }
-
-    def git(*args):
-        subprocess.run(
-            ["git", "-C", str(clone), *args], env=env, check=True, capture_output=True
-        )
-
-    clone = tmp_path / "repos" / "eos9taz"
-    clone.mkdir(parents=True)
-    git("init", "--quiet")
-    for tag in ("v1.0.0", "v1.1.0"):
-        (clone / "run.sh").write_text(tag)
-        git("add", "-A")
-        git("commit", "--quiet", "-m", tag)
-        git("tag", tag)
-    git("checkout", "--quiet", "v1.0.0")
-    repos = str(tmp_path / "repos")
-
-    assert (
-        _load(inputs_dir, path_to_model_repositories=repos).versions["eos9taz"]
-        == "v1.0.0"
-    )
-    _write_csv(
-        inputs_dir / "generators.csv", ["model", "version"], [["eos9taz", "v1.1.0"]]
-    )
-    with pytest.raises(
-        ValueError, match=r"eos9taz is not at v1.1.0: run `chemsampler fetch`"
-    ):
-        _load(inputs_dir, path_to_model_repositories=repos)
-    _write_csv(
-        inputs_dir / "generators.csv", ["model", "version"], [["eos9taz", "v3.0.0"]]
-    )
-    with pytest.raises(ValueError, match="eos9taz: its clone has no release v3.0.0"):
-        _load(inputs_dir, path_to_model_repositories=repos)
-
-
-def test_live_is_a_version_inline_too(tmp_path):
-    inline = {
-        **INLINE,
-        "generators": [{"model": "eos9taz", "version": "live"}],
-        "annotators": [{**INLINE["annotators"][0], "version": "live"}],
-    }
+def test_live_is_refused_inline_too(tmp_path):
+    inline = {**INLINE, "generators": [{"model": "eos9taz", "version": "live"}]}
     path = _write_config(tmp_path / "config.json", **inline)
 
-    versions = load_inputs(config=path).versions
-
-    assert versions == {"eos9taz": "live", "eos8nyg": "v1.0.0", "eos4zfy": "live"}
+    with pytest.raises(ValueError, match=r"eos9taz version 'live': give its major"):
+        load_inputs(config=path)

@@ -54,24 +54,22 @@ cluster run: nothing to fetch, and the same values everywhere. `column` (a multi
 
 ## The project file
 
-`chemsampler init` writes every location into the project's `chemsampler.json`,
+`chemsampler init` writes the project's two folders into its `chemsampler.json`,
 as absolute paths:
 
 ```json
 {
   "path_to_models": "/home/you/projects/my-run/input",
-  "path_to_runs": "/home/you/projects/my-run/runs",
-  "path_to_model_repositories": "/home/you/.chemsampler/models",
-  "path_to_envs": "/home/you/.chemsampler/envs"
+  "path_to_runs": "/home/you/projects/my-run/runs"
 }
 ```
 
 `path_to_models` is the folder with the input CSVs, `path_to_runs` where each run
-writes its dated folder, and the last two where `fetch` puts the model clones and
-their conda environments: this machine's store unless `init --models DIR
---envs DIR` named others. To change a location later, edit the file (a relative
-path there is relative to the project folder); never move model or environment
-folders after `fetch`.
+writes its dated folder. To change one later, edit the file (a relative path there
+is relative to the project folder). The models' images are not the project's:
+see the README. A file of chemsampler 0.1 that also names
+`path_to_model_repositories` and `path_to_envs` is refused: delete those two keys
+and give each Hub model in `input/*.csv` its major version.
 
 A copied or moved project still names the old folders. Commands refuse a project
 whose input or runs folder belongs to another project, so a copy never reads the

@@ -30,9 +30,8 @@ are slow; fast models can finish sooner locally.
 
 ## The profile
 
-`hpc.json` maps profile names to clusters. It lives in the store, chemsampler's one
-folder (`$CHEMSAMPLER_HOME`, or `~/.chemsampler`), beside `models/` and `envs/`:
-it is yours, not part of a project or of chemsampler. Copy
+`hpc.json` maps profile names to clusters. It lives in chemsampler's folder
+(`$CHEMSAMPLER_HOME`, or `~/.chemsampler`): it is yours, not part of a project or of chemsampler. Copy
 [`hpc.example.json`](hpc.example.json) there and edit it. The top-level key
 `default` names the profile used without `--hpc` (a file with one profile needs
 none). Every key of a profile is optional.
@@ -46,7 +45,7 @@ none). Every key of a profile is optional.
 | `cpus` | `--cpus-per-task` (default 1). The thread limits of the job (`OMP_NUM_THREADS` and others) follow it. |
 | `mem`, `time` | `--mem` and `--time`, as sbatch takes them (`"8G"`, `"01:00:00"`). |
 | `models` | Resources per model, e.g. `{"eos8nyg": {"mem": "16G"}, "qed": {"cpus": 1}}`. |
-| `sif` | The folder with the models' SIF images, at a path the nodes see. |
+| `sif` | The folder with the models' SIF images, at a path the nodes see. Needed to fetch and to run; `chemsampler fetch` fills it, one job per image. It can be shared by every project and every user of the cluster. |
 | `mount` | `{"local": "/mnt/cluster", "cluster": "/home/me"}` when this machine sees the cluster's files under another folder. Paths under `local` are given to Slurm under `cluster`. Leave it out when the paths are the same. |
 | `env` | For `--detach`: an environment with chemsampler, at a path the nodes see. |
 | `driver` | For `--detach`: the run's own job, any of `partition`, `qos`, `nodes`, `cpus`, `mem`, `time`. By default the profile's partition, QoS, nodes and `time`, 1 CPU and `2G`; give it a `time` long enough for a whole run. |
@@ -60,18 +59,19 @@ you start from and the run's own job.
 
 `run --hpc` checks and lists every problem before submitting anything:
 
-- every model has the environment `chemsampler fetch` built;
+- the profile has a `sif` folder, with every model's image and its record
+  (`chemsampler fetch` makes both);
 - Slurm's commands answer, and the partition and nodes exist;
-- the run's folders, the models and their environments are visible from the
-  cluster.
+- the run's folder and the images' folder are visible from the cluster.
 
-The cluster has to see the same files: put the project and the store on a shared
-filesystem (`export CHEMSAMPLER_HOME=/shared/.chemsampler`, or one project's
-folders with `init --models/--envs`). If this machine sees that filesystem under
-another folder (an `sshfs` or NFS mount), say so in the profile with `mount`:
-chemsampler reads and writes through the local folder and gives Slurm the
-cluster's paths. The nodes need neither conda nor chemsampler. A
-model runs its own `run.sh` with its environment first on `PATH`; the RDKit
+The cluster has to see the same files: put the project on a shared filesystem.
+If this machine sees that filesystem under another folder (an `sshfs` or NFS
+mount), say so in the profile with `mount`: chemsampler reads and writes through
+the local folder and gives Slurm the cluster's paths. The nodes need only
+`singularity` (or Apptainer). A job runs its model's image with
+`singularity exec --cleanenv`, binding only the job's folder (its input and
+output are there; the model's code is in the image), and passes the job's CPUs
+in as `OMP_NUM_THREADS`, `MKL_NUM_THREADS` and `OPENBLAS_NUM_THREADS`. The RDKit
 annotators never go to the cluster, so their scores equal a local run's.
 
 ## What a run leaves in its folder

@@ -595,7 +595,7 @@ def test_similarity_is_skipped_with_a_warning_when_there_is_no_seed(
 def test_similarity_model_is_rejected_as_generator():
     with pytest.raises(TypeError, match="similarity="):
         hill_climb(
-            HubSimilarity("eos8nyg", models_dir="models"),
+            HubSimilarity("eos8nyg", "v1"),
             _score_only({"CCO": 1.0}),
             seed_smiles="CCO",
         )

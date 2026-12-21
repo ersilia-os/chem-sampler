@@ -1,4 +1,3 @@
-import json
 import re
 
 import pytest
@@ -8,7 +7,6 @@ from chemsampler import config
 from chemsampler.cli import cli
 from chemsampler.hub import catalog
 from chemsampler.hub.catalog import CatalogEntry, write_catalog
-from chemsampler.hub.envs import write_marker
 
 ENTRIES = [
     CatalogEntry("generators", "eos9p57", "CReM Growth", "Sampling", "Generation"),
@@ -111,7 +109,7 @@ def test_a_project_marks_the_models_it_needs(
         if _cells(result.output, model)["used"] == "yes"
     }
     assert used == {"eos9taz", "eos8nyg", "eos4zfy"}
-    assert _cells(result.output, "eos9taz")["version"] == "live"
+    assert _cells(result.output, "eos9taz")["version"] == "v1"
     assert _cells(result.output, "eos9p57")["version"] == "-"
 
 
@@ -179,31 +177,6 @@ def test_the_role_filter_applies_to_the_local_listing(store_root, fake_fetch):
 
     assert "eos8nyg" in result.output
     assert "eos9taz" not in result.output and "eos4zfy" not in result.output
-
-
-def test_a_project_is_listed_from_the_folders_it_names(tmp_path):
-    clones = tmp_path / "shared" / "models"
-    (clones / "eos9taz").mkdir(parents=True)
-    env = tmp_path / "shared" / "envs" / "eos9taz"
-    env.mkdir(parents=True)
-    write_marker(env, model="eos9taz")
-    make_project(tmp_path / "proj", models=clones, envs=tmp_path / "shared" / "envs")
-
-    result = _catalog("-p", str(tmp_path / "proj"))
-
-    assert f"Models in {clones}" in result.output
-    assert _cells(result.output, "eos9taz")["env ready"] == "yes"
-
-
-def test_a_folder_named_alone_has_no_environments_to_report(tmp_path):
-    clones = tmp_path / "bundles"
-    (clones / "eos9taz").mkdir(parents=True)
-    make_project(tmp_path / "proj", models=clones)
-
-    result = _catalog("-p", str(tmp_path / "proj"))
-
-    assert "environments in" not in result.output
-    assert any("eos9taz" in line for line in result.output.splitlines())
 
 
 def test_a_broken_catalog_does_not_stop_the_local_listing(
@@ -298,29 +271,6 @@ def test_update_never_reads_the_store(store_root, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "Catalog is up to date" in result.output
-
-
-def test_a_marker_file_that_names_its_own_models_is_listed_from_there(
-    tmp_path, store_root, monkeypatch, fake_fetch
-):
-    # a project made before the store existed keeps its models beside it
-    root = tmp_path / "old"
-    make_project(root)
-    (root / "chemsampler.json").write_text(
-        json.dumps({"path_to_model_repositories": "models", "path_to_envs": "envs"})
-    )
-    (root / "models" / "eos9taz").mkdir(parents=True)
-    fake_fetch("eos4zfy")  # in the store, but not this project's
-    monkeypatch.chdir(root)
-
-    result = _catalog()
-
-    lines = result.output.splitlines()
-    assert f"Models in {root.resolve() / 'models'}" in result.output
-    assert any("eos9taz" in line for line in lines)
-    # eos4zfy is complete in the store, but this project keeps its own models:
-    # the store's copy must not be counted
-    assert _cells(result.output, "eos4zfy")["env ready"] == "no"
 
 
 def test_a_listing_prints_only_the_listing(

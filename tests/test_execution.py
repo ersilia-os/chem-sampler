@@ -81,7 +81,7 @@ def test_each_step_of_a_round_reaches_the_executor_as_one_batch():
 
 def test_hub_models_go_through_the_current_executor_rdkit_scores_do_not():
     recorder = RecordingExecutor()
-    model = HubModel("eos9taz", models_dir="models")
+    model = HubModel("eos9taz", "v1")
 
     with execution.use(recorder):
         table = model.run(["CCO"])

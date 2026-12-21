@@ -24,9 +24,9 @@ To also run the test suite, install with the `dev` extra: `pip install -e ".[dev
 
 ## Getting started
 
-An analysis is a **project**: a folder with its inputs, its results and a note of
-where its models are. The models are expensive to fetch, so by default they live in
-a **store** that every project on the machine shares.
+An analysis is a **project**: a folder with its inputs and its results. The
+models are not in it: they run from SIF images, one per model and major version,
+kept per machine and shared by every project.
 
 ```bash
 chemsampler init -p my-run && cd my-run   # a project: input/ and runs/, with template inputs
@@ -38,43 +38,36 @@ chemsampler run                           # one round after another, while it im
 `init` only creates a new folder; without `-p` it makes a dummy `chemsampler-test`.
 
 ```
-my-run/                       ~/.chemsampler/        the store ($CHEMSAMPLER_HOME)
-  chemsampler.json              models/              one git clone per model
-  input/                        envs/                one conda environment per model
-  runs/                         logs/                what fetch ran, per model
-                                hpc.json             cluster profiles, if any
+my-run/                       ~/.chemsampler/        chemsampler's folder ($CHEMSAMPLER_HOME)
+  chemsampler.json              hpc.json             cluster profiles: where each keeps its images
+  input/                        sif/                 the images of --local runs, each with a record
+  runs/
 ```
 
-Every location is set once, by `init`, and written to the project's
-`chemsampler.json`; the other commands need only the project. They work anywhere
+`init` writes the project's two folders to its `chemsampler.json`; the other
+commands need only the project. They work anywhere
 inside it, or on any project with `-p PATH`. Each run writes a dated folder under
 `runs/` with an `inputs.json` of the models and the options it ran with, and one
 folder per seed (`seed1/`, `seed2/`, ...: the seeds are climbed one after
-another) with its `summary.csv` and one `round<n>.csv` per round. The paths are absolute: a copied project is refused until its
-`chemsampler.json` names its own `input/` and `runs/`.
+another) with its `summary.csv` and one `round<n>.csv` per round. `inputs.json`
+also records the image each model ran from: its exact release and sha256. The
+paths are absolute: a copied project is refused until its `chemsampler.json`
+names its own `input/` and `runs/`.
 
 Rounds are saved as they finish, with a copy of the inputs. A run stopped in any
 way (Ctrl-C, a failed model, a closed terminal, a cancelled job) continues with
 `chemsampler resume`: the latest run, or `resume RUN` for another. Its finished
 rounds are read back, not run again, and the round it was in is run again whole.
 
-**Where models live.** A second project reuses what the first one fetched, so
-`fetch` there is instant. `chemsampler catalog` shows what the store holds and the
-state of each environment; `chemsampler remove` deletes models from it (the store is
-shared, so check no other project uses them). To put a project's models elsewhere (on a cluster, a
-shared filesystem), give the folders to `init`:
-
-```bash
-chemsampler init -p my-run --models /shared/chemsampler/models --envs /local/envs
-```
-
-To move the store itself, and so the default of every new project, set
-`CHEMSAMPLER_HOME` (e.g. `export CHEMSAMPLER_HOME=/shared/.chemsampler` in
-`~/.bashrc`); everything chemsampler keeps is in that one folder. To change a
-project later, edit its `chemsampler.json`. Two cautions: **never move or rename these folders** after
-`fetch`, because conda environments record their own path; and prefer a local disk
-for environments, since model start-up was several times slower on a shared
-filesystem in our tests (a cluster run needs them on the shared one, see below).
+**Where images live.** A run on a cluster reads them from its profile's `sif`
+folder, which every project and every user of that folder shares; a `--local` run
+from `$CHEMSAMPLER_HOME/sif`. A second project reuses what the first one fetched,
+so `fetch` there is instant. Every model runs with `singularity exec --cleanenv`
+(Apptainer provides `singularity` too), so nothing of the environment it is
+called from reaches it. To move chemsampler's folder, set `CHEMSAMPLER_HOME`
+(e.g. `export CHEMSAMPLER_HOME=/shared/.chemsampler` in `~/.bashrc`). A project
+made by chemsampler 0.1 (its `chemsampler.json` names `path_to_model_repositories`
+and `path_to_envs`) is refused with what to change.
 
 Every model is used at a **major version** (`v1`), given next to it in
 `input/*.csv` and required everywhere: models run from Ersilia's SIF images, one
@@ -165,6 +158,7 @@ chemsampler run --detach                         # the run is a job too
 chemsampler resume                               # continue the latest run where it stopped
 chemsampler annotate --smiles "CCO"
 chemsampler annotate --source rdkit --model mw --smiles "CCO"   # one model, no project needed
+chemsampler annotate --source ersilia --model eos9ei3@v1 --smiles "CCO"
 chemsampler catalog                              # used / version / cloned / env ready, and why a model is not ready
 chemsampler catalog --hub --role generators
 chemsampler remove eos9p57                       # clone + environment, after asking
