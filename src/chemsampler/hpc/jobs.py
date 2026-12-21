@@ -1,21 +1,17 @@
 """One cluster job: its folder in the run, and the `job.sh` a node runs.
 
 A node needs neither conda nor chemsampler: a Hub model runs its `run.sh` with
-its own environment first on PATH (as `HubModel` does here), an RDKit annotator
-runs a copy of `_rdkit_scores.py` with the `rdkit` environment's Python. The
-output is written under another name and renamed when complete, so a job that is
+its own environment first on PATH (as `HubModel` does here). The output is written under another name and renamed when complete, so a job that is
 preempted and starts over never leaves half a file behind.
 """
 
 import re
 import shlex
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 
-from ..models import _rdkit_scores
 from .slurm import JobState
 
 _HEADER = """#!/bin/bash
@@ -98,24 +94,6 @@ def write_model_job(job: Job, model, smiles_list: list[str], where=str) -> None:
     )
     run_sh, framework, app = where(run_sh), where(framework), where(app)
     script += f"bash {q(run_sh)} {q(framework)} input.csv output.partial.csv {q(app)}\n"
-    _finish_script(job, script)
-
-
-def write_rdkit_job(
-    job: Job, name: str, smiles_list: list[str], rdkit_env, args=(), where=str
-) -> None:
-    """The input, scorer and `job.sh` of an in-house RDKit annotator's job."""
-    _write_input(job, smiles_list)
-    shutil.copy(_rdkit_scores.__file__, job.folder / "_rdkit_scores.py")
-    q = shlex.quote
-    script = _HEADER.format(
-        what=name,
-        count=len(smiles_list),
-        env=q(where(rdkit_env)),
-        folder=q(where(job.folder)),
-    )
-    extra = "".join(f" {q(arg)}" for arg in args)  # the seed, for tanimoto
-    script += f"python _rdkit_scores.py {q(name)} input.csv output.partial.csv{extra}\n"
     _finish_script(job, script)
 
 

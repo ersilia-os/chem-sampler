@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .. import store
 from ..hub.catalog import validate_models
-from ..hub.envs import RDKIT_ENV, env_path, is_complete
+from ..hub.envs import env_path, is_complete
 from ..hub.fetch import FetchPlan
 from ..models.annotator import RDKIT_ANNOTATORS
 from ..models.generator import GeneratorPool, HubGenerator
@@ -280,8 +280,6 @@ def load_annotator(
         models_dir = _check_repositories(loc.repos)
         validate_models(annotators=[model])
         _check_model_folders(models_dir, envs_dir, [model])
-    elif source == "rdkit" and model in RDKIT_ANNOTATORS:
-        _check_rdkit_env(envs_dir, [model])
     return build_annotator(source, model, None, models_dir, envs_dir)
 
 
@@ -327,7 +325,7 @@ def build_annotator(
             raise ValueError(
                 f"unknown rdkit model {model!r}; choose from {sorted(RDKIT_ANNOTATORS)}"
             )
-        return RDKIT_ANNOTATORS[model](envs_dir=envs_dir)
+        return RDKIT_ANNOTATORS[model]()
     if source == "ersilia":
         return HubAnnotator(
             model,
@@ -739,7 +737,6 @@ def _load(
     if hub_ids:
         _check_model_folders(models_dir, envs_dir, hub_ids)
         _check_versions(models_dir, versions)
-    _check_rdkit_env(envs_dir, [row.model for row in rows if row.source == "rdkit"])
 
     loaded = {
         "models_dir": models_dir,
@@ -931,23 +928,6 @@ def _check_versions(models_dir: str, versions: dict) -> None:
     ]
     if problems:
         raise ValueError("; ".join(problems) + ": run `chemsampler fetch`")
-
-
-def _check_rdkit_env(envs_dir: str | None, names: list[str]) -> None:
-    """RDKit annotators (`names`) need the `rdkit` environment, built by fetch."""
-    if not names:
-        return
-    which = ", ".join(names)
-    if envs_dir is None:
-        raise ValueError(
-            f"{which} run in the rdkit environment, which needs an environments "
-            "folder (`chemsampler init --envs`)"
-        )
-    if not is_complete(env_path(envs_dir, RDKIT_ENV)):
-        raise ValueError(
-            f"{which} run in the rdkit environment, which is not built in "
-            f"{envs_dir}: run `chemsampler fetch rdkit`"
-        )
 
 
 def _recorded_cutoff(cutoff):

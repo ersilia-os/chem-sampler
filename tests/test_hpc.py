@@ -198,12 +198,12 @@ def test_each_step_of_a_round_is_one_wave_of_jobs_recorded_in_jobs_json(
         waves.setdefault(job["stage"], set()).add(job["model"])
         assert job["state"] == "COMPLETED" and job["node"] == "node-a"
         assert (run / "seed1" / job["folder"] / "job.sh").is_file()
-    assert waves == {
-        "Round 0 · annotation": {"eos4zfy", "qed"},
+    assert waves == {  # qed is scored here, never as a job
+        "Round 0 · annotation": {"eos4zfy"},
         "Round 1 · sampling": {"eos9taz", "eos8nyg"},
-        "Round 1 · annotation": {"eos4zfy", "qed"},
+        "Round 1 · annotation": {"eos4zfy"},
         "Round 2 · sampling": {"eos9taz", "eos8nyg"},
-        "Round 2 · annotation": {"eos4zfy", "qed"},
+        "Round 2 · annotation": {"eos4zfy"},
     }
     assert "Round 1 · sampling: 2 job(s) done" in result.output
     for argv in cluster.argvs:  # only where the profile allows
@@ -221,10 +221,10 @@ def test_each_seed_s_jobs_and_jobs_json_are_in_its_own_folder(project, cluster):
     [run] = _runs(project)
     for seed in ("seed1", "seed2"):
         record = json.loads((run / seed / "jobs.json").read_text())
-        assert len(record["jobs"]) == 6  # 2 annotators, then 2 samplers + 2
+        assert len(record["jobs"]) == 4  # 1 Hub annotator, then 2 samplers + 1
         assert all((run / seed / job["folder"]).is_dir() for job in record["jobs"])
     assert not (run / "jobs").exists() and not (run / "jobs.json").exists()
-    assert len(cluster.argvs) == 12
+    assert len(cluster.argvs) == 8
 
 
 def test_the_models_of_a_step_wait_on_the_cluster_together(project, cluster):
@@ -237,7 +237,9 @@ def test_the_models_of_a_step_wait_on_the_cluster_together(project, cluster):
         if len(checks) > 2000:
             raise RuntimeError("the step was never submitted as a whole")
 
-    def held(folder):
+    def held(folder):  # a sampling step has two models; an annotation step one
+        if "sampling" not in folder.parent.name:
+            return False
         siblings = [f for f in cluster.folders.values() if f.parent == folder.parent]
         return len(siblings) < 2
 
@@ -612,25 +614,23 @@ def test_problems_found_before_the_run_are_listed_and_nothing_is_sent(project, c
     assert "no node node-b" in result.output
     assert "the cluster cannot see /somewhere" in result.output
     assert cluster.argvs == [] and _runs(project) == []
-    [folders] = cluster.preflights  # the runs, models, envs and rdkit env
+    [folders] = cluster.preflights  # the runs, models and envs
     assert any(f.endswith("runs") for f in folders)
-    assert any(f.endswith("rdkit") for f in folders)
+    assert not any(f.endswith("rdkit") for f in folders)
 
 
-def test_a_missing_rdkit_environment_is_found_before_asking_the_cluster(
+def test_rdkit_annotators_need_no_environment_on_the_cluster(
     project, cluster, store_root
 ):
     (store_root / "envs" / "rdkit" / ".chemsampler-env.json").unlink()
 
     result = _run(project, "--hpc", "test")
 
-    assert result.exit_code == 1
-    assert "qed run in the rdkit environment, which is not built" in result.output
-    assert "`chemsampler fetch rdkit`" in result.output
-    assert cluster.preflights == [] and cluster.argvs == []
+    assert result.exit_code == 0, result.output
+    assert not [a for a in cluster.argvs if Path(a[-1]).parent.name == "qed"]
 
 
-def test_a_tanimoto_annotator_is_a_job_given_the_seed_with_local_values(
+def test_a_tanimoto_annotator_is_scored_here_with_local_values(
     project, cluster, store_root
 ):
     (project / "input" / "annotators.csv").write_text(
@@ -644,16 +644,7 @@ def test_a_tanimoto_annotator_is_a_job_given_the_seed_with_local_values(
 
     assert local.exit_code == 0 and result.exit_code == 0, result.output
     folders = [Path(argv[-1]).parent for argv in cluster.argvs]
-    tanimoto = [f for f in folders if f.name == "tanimoto"]
-    assert tanimoto and all(
-        (f / "job.sh")
-        .read_text()
-        .rstrip()
-        .endswith("output.partial.csv CCO\nmv output.partial.csv output.csv")
-        for f in tanimoto
-    )
-    [preflight] = cluster.preflights
-    assert str(store_root / "envs" / "rdkit") in preflight
+    assert folders and not [f for f in folders if f.name == "tanimoto"]
     here, there = _runs(project)
     for name in ("round1.csv", "round2.csv"):
         pd.testing.assert_frame_equal(

@@ -14,10 +14,7 @@ import click
 import pandas as pd
 
 from ..execution import Ran
-from ..hub.envs import RDKIT_ENV, env_path, is_complete
-from ..models import _rdkit_scores
-from ..models.annotator import _RDKitAnnotator
-from .jobs import Job, stage_folder, write_model_job, write_rdkit_job
+from .jobs import Job, stage_folder, write_model_job
 from .profiles import Profile, load_profile
 from .slurm import DONE, FAILED, PENDING, RUNNING, Cluster, sbatch_argv
 
@@ -120,24 +117,6 @@ class SlurmExecutor:
         write_model_job(job, model, smiles_list, where=self.profile.cluster_path)
         self._run(job)
         return Ran(pd.read_csv(job.folder / "output.csv"), job.state.elapsed or 0.0)
-
-    def run_rdkit(self, annotator, smiles_list: list[str]) -> Ran:
-        """Score with an RDKit annotator as one job, with the `rdkit` environment."""
-        args, env_dir = annotator.args(), annotator.env_dir()
-        if not smiles_list:
-            return Ran(pd.DataFrame({"smiles": [], "value": []}, dtype=object), 0.0)
-        if env_dir is None:
-            raise RuntimeError(
-                f"{annotator.name}: no rdkit environment to run it on the cluster"
-            )
-        job = self._new_job(annotator.name)
-        write_rdkit_job(
-            job, annotator.name, smiles_list, env_dir, args, self.profile.cluster_path
-        )
-        self._run(job)
-        values = _rdkit_scores.read(job.folder / "output.csv")
-        table = pd.DataFrame({"smiles": smiles_list, "value": values}, dtype=object)
-        return Ran(table, job.state.elapsed or 0.0)
 
     @contextmanager
     def stage(self, label: str):
@@ -424,7 +403,7 @@ def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
     Load profile `name` and check, before any job is sent, that this run can go
     to the cluster: environments for every model (and the `rdkit` one for RDKit
     annotators), Slurm reachable, its partition and nodes there, and the run's
-    folders visible from it.
+    folders visible from it. RDKit annotators need nothing: they run here.
 
     Raises
     ------
@@ -439,20 +418,9 @@ def prepare(name: str, inputs, run_dir, *, say=click.echo) -> SlurmExecutor:
             "the models have no environments folder: on a cluster each model "
             "runs in the environment `chemsampler fetch` builds"
         )
-    rdkit_env = None
-    if envs is not None and any(
-        isinstance(s.annotator, _RDKitAnnotator) for s in inputs.annotators
-    ):
-        rdkit_env = env_path(envs, RDKIT_ENV)
-        if not is_complete(rdkit_env):
-            problems.append(
-                f"no complete rdkit environment at {rdkit_env}, which mw, qed "
-                "and tanimoto run in; run `chemsampler fetch rdkit`"
-            )
     cluster = Cluster(profile)
     if not problems:
         folders = [Path(run_dir).parent, inputs.models_dir, envs]
-        folders += [] if rdkit_env is None else [rdkit_env]
         try:
             problems += cluster.preflight(folders)
         except RuntimeError as e:

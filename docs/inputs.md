@@ -51,10 +51,9 @@ winner must satisfy).
 fingerprints, radius 2, 2048 bits; the seed itself scores 1.0).
 As a guard-rail it keeps candidates near the seed (`0.4,higher`), away from it
 (`0.6,lower`) or both (`0.4-0.9,range`); as a primary, `lower` pushes the search
-away from the seed. `mw`, `qed` and `tanimoto` run in the `rdkit` environment,
-which `chemsampler fetch rdkit` builds (this Python's version and chemsampler's
-own RDKit, so the values are the same everywhere): as a process of its own
-here, as a job on a cluster. `column` (a multi-output Hub model) is optional.
+away from the seed. `mw`, `qed` and `tanimoto` are computed by chemsampler
+itself, with the RDKit it pins, on the machine that drives the run, also for a
+cluster run: nothing to fetch, and the same values everywhere. `column` (a multi-output Hub model) is optional.
 
 ## The project file
 

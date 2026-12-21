@@ -100,10 +100,9 @@ Either way it is safe to repeat, and leaves every model at its version:
   line) cannot be compared and count as matching; `fetch` says how many. Don't
   fetch while a run uses the same models.
 - An environment left half-built by an interrupted run is removed and rebuilt.
-- The RDKit annotators (`mw`, `qed`, `tanimoto`) run in a small `rdkit`
-  environment, here and on a cluster: `chemsampler fetch rdkit` builds it (alone,
-  or with model ids), and so does plain `fetch` when `annotators.csv` lists one;
-  `run` refuses to start without it.
+- The RDKit annotators (`mw`, `qed`, `tanimoto`) need nothing to fetch: they are
+  computed by chemsampler itself, with the RDKit it pins, on the machine that
+  drives the run (a cluster run too).
 
 ## Inputs
 

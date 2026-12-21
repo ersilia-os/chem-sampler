@@ -11,8 +11,8 @@ Without an `hpc.json`, a command stops and says to write one or pass `--local`.
    on the current best molecule.
 2. When all of them are done, their candidates are put together (as a local run
    does).
-3. Every annotator starts, one job each: Hub models and the RDKit ones (`mw`,
-   `qed`, `tanimoto`, with the `rdkit` environment).
+3. Every Hub annotator starts, one job each; the RDKit ones (`mw`, `qed`,
+   `tanimoto`) are computed by chemsampler itself, here, in seconds.
 4. When all of them are done, the round is ranked and its best molecule seeds the
    next round.
 
@@ -60,9 +60,7 @@ you start from and the run's own job.
 
 `run --hpc` checks and lists every problem before submitting anything:
 
-- every model has the environment `chemsampler fetch` built, and the `rdkit`
-  environment (`chemsampler fetch rdkit`) is there when `mw`, `qed` or
-  `tanimoto` is used;
+- every model has the environment `chemsampler fetch` built;
 - Slurm's commands answer, and the partition and nodes exist;
 - the run's folders, the models and their environments are visible from the
   cluster.
@@ -73,9 +71,8 @@ folders with `init --models/--envs`). If this machine sees that filesystem under
 another folder (an `sshfs` or NFS mount), say so in the profile with `mount`:
 chemsampler reads and writes through the local folder and gives Slurm the
 cluster's paths. The nodes need neither conda nor chemsampler. A
-model runs its own `run.sh` with its environment first on `PATH`; an RDKit
-annotator runs a copy of chemsampler's scoring file with the `rdkit` environment,
-which has chemsampler's own RDKit version, so scores equal a local run's.
+model runs its own `run.sh` with its environment first on `PATH`; the RDKit
+annotators never go to the cluster, so their scores equal a local run's.
 
 ## What a run leaves in its folder
 

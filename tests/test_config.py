@@ -45,7 +45,7 @@ def hub(monkeypatch):
 @pytest.fixture(autouse=True)
 def models_fetched(request, monkeypatch):
     """
-    Take every Hub model and the rdkit environment as fetched, wherever they are
+    Take every Hub model as fetched, wherever it is
     looked for, so the tests of the inputs need no clones. The tests of those
     checks ask for `real_fetch_check`.
     """
@@ -53,7 +53,6 @@ def models_fetched(request, monkeypatch):
         return
     monkeypatch.setattr(config, "_check_repositories", str)
     monkeypatch.setattr(config, "_check_model_folders", lambda *args: None)
-    monkeypatch.setattr(config, "_check_rdkit_env", lambda *args: None)
 
 
 @pytest.fixture
@@ -861,33 +860,14 @@ def test_plan_fetch_lists_the_rdkit_annotators_but_never_builds_their_env(inputs
     assert config.plan_fetch(path_to_models=str(inputs_dir)).rdkit_annotators == ()
 
 
-def test_rdkit_annotators_need_the_rdkit_environment(
+def test_rdkit_annotators_need_no_environment(
     inputs_dir, store_root, fake_fetch, real_fetch_check
 ):
     fake_fetch("eos9taz", "eos80sj", "eos8nyg", "eos4zfy")
 
-    with pytest.raises(
-        ValueError,
-        match=r"mw, qed run in the rdkit environment.*"
-        r"run `chemsampler fetch rdkit`",
-    ):
-        load_inputs(path_to_models=str(inputs_dir))
-    make_rdkit_env(store_root / "envs")
     [_, mw, _] = load_inputs(path_to_models=str(inputs_dir)).annotators
-    assert mw.annotator.env_dir() == store_root / "envs" / "rdkit"
 
-
-def test_rdkit_annotators_without_an_environments_folder_are_refused(
-    inputs_dir, tmp_path, real_fetch_check
-):
-    for model in ("eos9taz", "eos80sj", "eos8nyg", "eos4zfy"):
-        (tmp_path / "repos" / model).mkdir(parents=True)
-
-    with pytest.raises(ValueError, match="needs an environments folder"):
-        load_inputs(
-            path_to_models=str(inputs_dir),
-            path_to_model_repositories=str(tmp_path / "repos"),
-        )
+    assert mw.annotator.score(["CCO"]) == {"CCO": pytest.approx(46.069, abs=1e-3)}
 
 
 def test_a_clone_not_at_its_listed_release_is_refused(inputs_dir, tmp_path):

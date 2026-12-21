@@ -800,11 +800,8 @@ def test_annotate_a_single_in_house_model_needs_no_project(
 ):
     monkeypatch.chdir(tmp_path)
 
-    missing = _annotate("--source", "rdkit", "--model", "mw", "--smiles", "CCO")
-    make_rdkit_env(store_root / "envs")  # the store's, as no project names one
     result = _annotate("--source", "rdkit", "--model", "mw", "--smiles", "CCO")
 
-    assert missing.exit_code == 1 and "`chemsampler fetch rdkit`" in missing.output
     assert result.exit_code == 0, result.output
     assert "mw: 46.069" in result.output
     assert "cutoff" not in result.output
