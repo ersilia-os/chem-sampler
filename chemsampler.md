@@ -10,7 +10,7 @@
 ## Purpose
 
 Help a chemist run `chemsampler run` without needing to hand-write the
-input files (`input.csv`, `samplers.csv` and `annotators.csv`) or remember the CLI flags. The skill's job is to
+input files (`seeds.csv`, `samplers.csv` and `annotators.csv`) or remember the CLI flags. The skill's job is to
 ask a small number of questions, build the input CSVs, invoke the CLI, and
 report the result — not to reimplement any optimization logic itself.
 
@@ -118,11 +118,11 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    authoritative source (PubChem) and confirm by **InChIKey** before using it
    — never write a SMILES from memory (see `CLAUDE.md`) — and show the user
    what it resolved to so they can confirm it is the compound they meant. They
-   go in the project's `input/input.csv` (header `smiles`, one SMILES per row).
+   go in the project's `input/seeds.csv` (header `smiles`, one SMILES per row).
    They are named `s0`, `s1`, ... in order, and seeds found by the run go on from there.
    Round 1 sends inputs x samplers jobs to the cluster; each later round, `--new-seeds` x
    samplers plus up to `--max-pairs` repeated ones, however many inputs there are. New
-   seeds are the best overall, so a weak input can drop out: `seeds.csv` shows it.
+   seeds are the best overall, so a weak input can drop out: the run's `seeds.csv` shows it.
    `run --seed-smiles` gives a single seed instead of the file.
 
 5. **Tanimoto constraint (optional).** Ask
@@ -261,7 +261,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
 9. **Where the run lives.** Every run needs a project: if there is none,
    propose `chemsampler init <name>` (one per analysis; it refuses a folder
    that exists; `--from <project>` copies another project's inputs). Write the CSVs (and
-   `input.csv` with the seeds) into its `input/` folder and let `run` pick its own dated folder under `runs/`,
+   `seeds.csv` with the seeds) into its `input/` folder and let `run` pick its own dated folder under `runs/`,
    which also stores an `inputs.json` of what was resolved — no output folder
    to choose and nothing stale to inherit. Give `-p <project>` to every command
    unless the working directory is inside the project.
@@ -285,7 +285,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
       (e.g. a generator that only accepts certain scaffold types, or the seed being
       outside its working range) rather than silently omitting it.
     - The best primary score achieved (`compounds.csv`, first row), that candidate's
-      `tanimoto`, and its lineage back to an input (`seeds.csv`).
+      `tanimoto`, and its lineage back to an input (the run's `seeds.csv`).
     - Which sampler took the most time (`seconds` in `pairs.csv`) —
       useful for the user to know which model is the bottleneck when
       iterating.

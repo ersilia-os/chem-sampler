@@ -29,7 +29,7 @@ def test_init_creates_only_what_a_project_owns(tmp_path):
         "path_to_runs": "runs",
     }
     assert sorted(p.name for p in (root / "input").iterdir()) == sorted(TEMPLATES)
-    assert sorted(TEMPLATES) == ["annotators.csv", "input.csv", "samplers.csv"]
+    assert sorted(TEMPLATES) == ["annotators.csv", "samplers.csv", "seeds.csv"]
     assert PROJECT_FILE in created and "input/" in created and "runs/" in created
 
 
@@ -217,7 +217,7 @@ def test_init_refuses_two_names(here):
 def test_init_from_copies_the_inputs_of_another_project(here):
     create_project(here / "first")
     source = here / "first" / "input"
-    (source / "input.csv").write_text("smiles\nCCO\n")
+    (source / "seeds.csv").write_text("smiles\nCCO\n")
     (source / "samplers.csv").unlink()
     (here / "first" / "runs" / "old").mkdir()
     before = snapshot(here / "first")
@@ -226,7 +226,7 @@ def test_init_from_copies_the_inputs_of_another_project(here):
 
     assert result.exit_code == 0, result.output
     copy = here / "second"
-    assert (copy / "input" / "input.csv").read_text() == "smiles\nCCO\n"
+    assert (copy / "input" / "seeds.csv").read_text() == "smiles\nCCO\n"
     # what it lacks comes from the examples
     assert (copy / "input" / "samplers.csv").read_text() == TEMPLATES["samplers.csv"]
     assert list((copy / "runs").iterdir()) == []  # its inputs, not its results
@@ -315,7 +315,7 @@ def test_a_copied_project_uses_its_own_folders(here, store_root):
 
     init("-p", "run")
     shutil.copytree(here / "run", here / "copy")
-    (here / "copy" / "input" / "input.csv").write_text("smiles\nCCO\n")
+    (here / "copy" / "input" / "seeds.csv").write_text("smiles\nCCO\n")
 
     assert load_seeds(config=str(here / "copy" / PROJECT_FILE)) == ("CCO",)
 

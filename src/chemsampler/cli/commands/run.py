@@ -211,7 +211,7 @@ def _search_options(command):
 @click.option(
     "--seed-smiles",
     default=None,
-    help="One SMILES to start from (default: the seeds in input/input.csv).",
+    help="One SMILES to start from (default: the seeds in input/seeds.csv).",
 )
 @_search_options
 @mode_options
@@ -257,16 +257,16 @@ def run_cmd(
         if spaced or Chem.MolFromSmiles(seed_smiles) is None:
             click.secho(
                 f"--seed-smiles takes one SMILES; RDKit cannot read {seed_smiles!r} "
-                "as one (put several seeds in input/input.csv)",
+                "as one (put several seeds in input/seeds.csv)",
                 fg="red",
             )
             sys.exit(1)
         if seeds:
-            click.secho("--seed-smiles given: ignoring input/input.csv", fg="yellow")
+            click.secho("--seed-smiles given: ignoring input/seeds.csv", fg="yellow")
         seeds = (seed_smiles,)
     if not seeds:
         click.secho(
-            "give a seed: input/input.csv (one SMILES per row) or --seed-smiles",
+            "give a seed: input/seeds.csv (one SMILES per row) or --seed-smiles",
             fg="red",
         )
         sys.exit(1)

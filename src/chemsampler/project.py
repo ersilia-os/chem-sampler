@@ -28,7 +28,7 @@ OLD_KEYS = ("path_to_model_repositories", "path_to_envs")
 #: each Hub model at its major version. The score has no natural threshold, so the
 #: primary has no cutoff.
 TEMPLATES = {
-    "input.csv": "smiles\nCC(C)CC1=CC=C(C=C1)C(C)C(=O)O\n",
+    "seeds.csv": "smiles\nCC(C)CC1=CC=C(C=C1)C(C)C(=O)O\n",
     "samplers.csv": "model,version\neos3pu0,v1\neos633t,v1\n",
     "annotators.csv": (
         "source,model,version,cutoff,direction,priority\n"

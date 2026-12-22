@@ -246,7 +246,7 @@ def test_each_step_of_a_round_is_one_wave_of_jobs_recorded_in_jobs_json(
 
 
 def test_a_job_is_one_seed_and_one_model(project, cluster):
-    (project / "input" / "input.csv").write_text("smiles\nCCO\nCCCO\n")
+    (project / "input" / "seeds.csv").write_text("smiles\nCCO\nCCCO\n")
 
     result = CliRunner().invoke(
         cli, ["run", "-p", str(project), "--n-rounds", "1", "--hpc", "test"]

@@ -188,7 +188,7 @@ def test_a_run_needs_a_seed(tmp_path):
     result = CliRunner().invoke(cli, ["run", "--local", "-p", str(root)])
 
     assert result.exit_code == 1
-    assert "give a seed: input/input.csv" in result.output
+    assert "give a seed: input/seeds.csv" in result.output
     assert "--seed-smiles" in result.output
     assert not list((root / "runs").iterdir())
 
@@ -203,7 +203,7 @@ def test_seed_smiles_takes_one_smiles(tmp_path, smiles):
 
     assert result.exit_code == 1
     assert "--seed-smiles takes one SMILES" in result.output
-    assert "put several seeds in input/input.csv" in result.output
+    assert "put several seeds in input/seeds.csv" in result.output
     assert not list((root / "runs").iterdir())
 
 
@@ -537,17 +537,17 @@ def test_one_sampler_of_either_kind_is_enough(tmp_path, model):
 # --- annotate -----------------------------------------------------------------------
 
 
-# --- the seed (input/input.csv) and the Tanimoto annotator ---------------------------
+# --- the seed (input/seeds.csv) and the Tanimoto annotator ---------------------------
 
 TANIMOTO = ["rdkit", "tanimoto", "", "0.5", "higher", "guard-rail"]
 
 
 def _seed(root, text):
-    (root / "input" / "input.csv").write_text(text)
+    (root / "input" / "seeds.csv").write_text(text)
 
 
 def _run_from_csv(root, *args):
-    """A run that takes its seeds from input/input.csv, if anything."""
+    """A run that takes its seeds from input/seeds.csv, if anything."""
     return CliRunner().invoke(
         cli, ["run", "--local", "-p", str(root), "--n-rounds", "1", *args]
     )
@@ -565,7 +565,7 @@ def test_the_seed_comes_from_smiles_csv(tmp_path):
 
     assert result.exit_code == 0, result.output
     assert _record(root)["run"]["seeds"] == {"s0": "CCO"}
-    assert (_run_dir(root) / "input" / "input.csv").read_text() == "smiles\nCCO\n"
+    assert (_run_dir(root) / "input" / "seeds.csv").read_text() == "smiles\nCCO\n"
     assert pd.read_csv(_run_dir(root) / "round0.csv")["smiles"].tolist() == ["CCO"]
 
 
@@ -576,7 +576,7 @@ def test_seed_smiles_wins_over_smiles_csv(tmp_path):
     result = _run(root)  # --seed-smiles CCO
 
     assert result.exit_code == 0, result.output
-    assert "--seed-smiles given: ignoring input/input.csv" in result.output
+    assert "--seed-smiles given: ignoring input/seeds.csv" in result.output
     assert _record(root)["run"]["seeds"] == {"s0": "CCO"}
 
 
@@ -586,10 +586,10 @@ def test_seed_smiles_wins_over_smiles_csv(tmp_path):
         ("smiles\nCCO\nCCC\nOCC\n", "rows 1 and 3 are the same molecule"),
         # two tautomers: different SMILES, one InChIKey
         ("smiles\nOc1ccccn1\nO=c1cccc[nH]1\n", "rows 1 and 2 are the same molecule"),
-        ("smiles\n", "input.csv has no molecule"),
+        ("smiles\n", "seeds.csv has no molecule"),
         ("smiles\nCCO\nnot-a-molecule\n", "row 2: RDKit cannot read the SMILES"),
         ("smiles\nCCO CCN\n", "row 1: RDKit cannot read the SMILES 'CCO CCN'"),
-        ("seed\nCCO\n", "input.csv"),
+        ("seed\nCCO\n", "seeds.csv"),
     ],
 )
 def test_a_bad_input_csv_is_refused(tmp_path, text, message):

@@ -52,7 +52,7 @@ from chemsampler.config import load_inputs
 from chemsampler.search import search, write_result
 from chemsampler.settings import Settings
 
-# run from inside a project: its inputs, its seeds (input/input.csv) and the
+# run from inside a project: its inputs, its seeds (input/seeds.csv) and the
 # store's models are found for you
 inputs = load_inputs()
 result = search(

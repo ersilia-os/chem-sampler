@@ -13,13 +13,13 @@ writes an example of each, or with `--from PROJECT` copies another project's:
 
 | File | Header | Rules |
 |---|---|---|
-| `input.csv` | `smiles` | one SMILES per row, at least one (or `run --seed-smiles`) |
+| `seeds.csv` | `smiles` | one SMILES per row, at least one (or `run --seed-smiles`) |
 | `samplers.csv` | `model,version` | at least one Hub model |
 | `annotators.csv` | `source,model,version,cutoff,direction,priority` (+ `column`) | exactly one `primary`; every other row is a `guard-rail` |
 
-Earlier versions had `smiles.csv` (now `input.csv`), and `generators.csv` and
+Earlier versions had `smiles.csv` or `input.csv` (now `seeds.csv`), and `generators.csv` and
 `similarity.csv` (now both in `samplers.csv`). A folder that still has one of them
-is refused: move its rows to the new file and delete it.
+is refused: rename it, or move its rows to the new file and delete it.
 
 `version` is the model's major version, e.g. `v1`: models run from Ersilia's
 SIF images, one per model and major version, and the exact release inside
@@ -31,7 +31,7 @@ object takes a `version` key.
 
 ## Seeds
 
-`run` needs a seed: the molecules in `input.csv`, or the one SMILES of
+`run` needs a seed: the molecules in `seeds.csv`, or the one SMILES of
 `--seed-smiles`, which overrides the file (with a note). They are named `s0`, `s1`,
 `s2`, ... in the file's order, and those ids are in every table, in `inputs.json` and
 in the jobs' names. Every seed is tried with every sampler, on its own: they share
@@ -73,7 +73,7 @@ Only the primary can leave it empty: a run stops once a molecule meets the prima
 cutoff, and without one goes on for all its rounds. `priority` is `primary` (optimized;
 exactly one) or `guard-rail` (a constraint every new seed must satisfy).
 
-`tanimoto` is each candidate's highest similarity to any seed of `input.csv` (Morgan
+`tanimoto` is each candidate's highest similarity to any seed of `seeds.csv` (Morgan
 fingerprints, radius 2, 2048 bits; a seed itself scores 1.0), and `nearest_seed` in
 the tables says which seed that is. The similarity to the candidate's own seed is
 always there too, as `tanimoto_to_seed`.

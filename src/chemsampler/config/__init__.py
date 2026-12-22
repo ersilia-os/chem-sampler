@@ -31,15 +31,16 @@ from .schema import (
 #: all of those, in the working directory). samplers.csv has the columns
 #: `model,version`; annotators.csv those of `schema.REQUIRED_FIELDS`.
 INPUT_NAMES = ("samplers", "annotators")
-#: The molecules to start from: `input.csv`, found the same way, with a single
+#: The molecules to start from: `seeds.csv`, found the same way, with a single
 #: column `smiles`.
-SEED_NAME = "input"
+SEED_NAME = "seeds"
 SEED_COLUMN = "smiles"
 #: Files of earlier versions, and what each one is now.
 OLD_FILES = {
     "generators.csv": "samplers.csv",
     "similarity.csv": "samplers.csv",
-    "smiles.csv": "input.csv",
+    "smiles.csv": "seeds.csv",
+    "input.csv": "seeds.csv",
 }
 PATH_KEYS = ("path_to_input", "path_to_runs")
 CONFIG_KEYS = (*PATH_KEYS, *INPUT_NAMES)
@@ -127,7 +128,7 @@ def load_inputs(
         JSON file with the keys `path_to_input`, `path_to_runs`, `samplers` and
         `annotators`. Relative paths in it are resolved against the file's folder.
     path_to_input : str, optional
-        Folder with `input.csv`, `samplers.csv` and `annotators.csv`.
+        Folder with `seeds.csv`, `samplers.csv` and `annotators.csv`.
         Overrides the config file's key.
     samplers, annotators : str, optional
         CSV files with that input, each with its own header (see the README).
@@ -141,14 +142,14 @@ def load_inputs(
     -------
     Inputs
         The samplers, the annotators, the runs folder, the seeds from
-        `input.csv` (none without one) and each Hub model's version.
+        `seeds.csv` (none without one) and each Hub model's version.
 
     Raises
     ------
     ValueError
         If samplers or annotators are missing; an input is given twice or
         malformed; the input folder holds a file of an earlier version
-        (`OLD_FILES`); a Hub model has no major version; `input.csv` holds no
+        (`OLD_FILES`); a Hub model has no major version; `seeds.csv` holds no
         molecule, one RDKit cannot parse, or one molecule twice; or a model is
         not in the catalog with the label its role needs.
     """
@@ -186,7 +187,7 @@ def load_annotators(
 
 def load_seeds(config: str | None = None, path_to_input: str | None = None):
     """
-    The seeds in `input.csv`, found as `load_inputs` finds it.
+    The seeds in `seeds.csv`, found as `load_inputs` finds it.
 
     Parameters
     ----------
@@ -196,12 +197,12 @@ def load_seeds(config: str | None = None, path_to_input: str | None = None):
     Returns
     -------
     tuple[str, ...]
-        The seeds' SMILES in file order; empty when there is no `input.csv`.
+        The seeds' SMILES in file order; empty when there is no `seeds.csv`.
 
     Raises
     ------
     ValueError
-        If `input.csv` holds no molecule, one RDKit cannot parse, or the same
+        If `seeds.csv` holds no molecule, one RDKit cannot parse, or the same
         molecule twice.
     """
     return _read_seed(_locations(config, path_to_input))
@@ -360,7 +361,7 @@ def _inline_samplers(items) -> list[tuple]:
 
 
 def _read_seed_csv(path: Path) -> tuple[str, ...]:
-    """The SMILES of a `input.csv`, in order; blank rows are skipped."""
+    """The SMILES of a `seeds.csv`, in order; blank rows are skipped."""
     from rdkit import Chem
 
     from ..models._smiles import inchikey
@@ -550,8 +551,8 @@ def _check_old_files(folder: Path) -> None:
     if old:
         now = "; ".join(f"{name} is now {OLD_FILES[name]}" for name in old)
         raise ValueError(
-            f"{folder} has input files of an earlier chemsampler: {now}. Move "
-            "their rows there and delete them (see docs/inputs.md)"
+            f"{folder} has input files of an earlier chemsampler: {now}. Rename "
+            "them, or move their rows there and delete them (see docs/inputs.md)"
         )
 
 
@@ -593,7 +594,7 @@ def _read_inputs(names, loc: _Locations, files):
 
 
 def _read_seed(loc: _Locations) -> tuple[str, ...]:
-    """The seeds from `input.csv`, or none when there is none."""
+    """The seeds from `seeds.csv`, or none when there is none."""
     # a config file holds no seed, so there is nothing inline to read
     seeds = _find_source(
         SEED_NAME, None, {}, loc.models, _read_seed_csv, None, required=False

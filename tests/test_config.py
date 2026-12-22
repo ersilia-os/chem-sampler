@@ -73,7 +73,7 @@ def _samplers(inputs):
 
 
 def test_loads_the_three_inputs_from_csvs(inputs_dir):
-    (inputs_dir / "input.csv").write_text("smiles\nCCO\nCCN\n")
+    (inputs_dir / "seeds.csv").write_text("smiles\nCCO\nCCN\n")
 
     inputs = _load(inputs_dir)
 
@@ -119,7 +119,8 @@ def test_both_lists_are_required_and_the_error_says_where(inputs_dir, name):
     [
         ("generators.csv", "samplers.csv"),
         ("similarity.csv", "samplers.csv"),
-        ("smiles.csv", "input.csv"),
+        ("smiles.csv", "seeds.csv"),
+        ("input.csv", "seeds.csv"),
     ],
 )
 def test_a_file_of_an_earlier_version_is_refused_not_ignored(inputs_dir, old, new):
@@ -206,8 +207,8 @@ def test_a_named_folder_never_falls_back_to_the_working_directory(
     folder.mkdir()
     (inputs_dir / "samplers.csv").rename(folder / "samplers.csv")
     (inputs_dir / "annotators.csv").rename(folder / "annotators.csv")
-    (tmp_path / "input.csv").write_text("smiles\nCCO\n")
-    monkeypatch.chdir(tmp_path)  # holds an input.csv that must be ignored
+    (tmp_path / "seeds.csv").write_text("smiles\nCCO\n")
+    monkeypatch.chdir(tmp_path)  # holds an seeds.csv that must be ignored
 
     inputs = _load(folder)
 

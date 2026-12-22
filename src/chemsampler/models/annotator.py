@@ -116,7 +116,7 @@ class TanimotoAnnotator(_RDKitAnnotator):
 #: Why a Tanimoto annotator cannot be scored without a seed.
 NEEDS_SEED = (
     "tanimoto compares molecules with the seeds: give at least one "
-    "(input/input.csv or --seed-smiles)"
+    "(input/seeds.csv or --seed-smiles)"
 )
 
 #: In-house annotators computed with RDKit, by the `model` name used in the

@@ -96,7 +96,7 @@ Three files in the project's `input/` folder:
 
 | File | Columns | What it holds |
 |---|---|---|
-| `input.csv` | `smiles` | the starting molecules (seeds), one per row: `s0`, `s1`, ... in order (`run --seed-smiles` gives one instead) |
+| `seeds.csv` | `smiles` | the starting molecules (seeds), one per row: `s0`, `s1`, ... in order (`run --seed-smiles` gives one instead) |
 | `samplers.csv` | `model,version` | the models that propose molecules, at least one: generative models and similarity searches in a library, in any mix |
 | `annotators.csv` | `source,model,version,cutoff,direction,priority` | the models or RDKit functions that score molecules |
 
@@ -104,14 +104,14 @@ Exactly one annotator is **primary**, the one optimized; every other one is a
 **guard-rail**, which every candidate must satisfy and which needs a cutoff. The
 primary's cutoff is optional: a run stops once a molecule meets it, and without one
 goes on for all its rounds. Any annotator can be either, including the RDKit ones: `mw`, `qed` and
-`tanimoto`, the highest similarity to any of the seeds in `input.csv`. Every model is checked against a bundled
+`tanimoto`, the highest similarity to any of the seeds in `input/seeds.csv`. Every model is checked against a bundled
 catalog of what the Hub currently labels for each role, which works offline. The exact
 columns, the project file and the catalog are in [docs/inputs.md](docs/inputs.md); how
 seeds and pairs are chosen, and the Python API, in [docs/python.md](docs/python.md).
 
 ## What a run does
 
-1. **Round 0:** the seeds of `input.csv` are scored by every annotator.
+1. **Round 0:** the seeds of `input/seeds.csv` are scored by every annotator.
 2. **Round 1:** every seed goes to every sampler, and every molecule they propose is
    scored by every annotator.
 3. **Later rounds** run two things side by side:
@@ -147,7 +147,7 @@ A run writes five kinds of tables:
 |---|---|---|
 | `summary.csv` | round | its best molecule, whether that is a new best, and how much the round ran and found |
 | `compounds.csv` | molecule | every molecule found, best first: its scores, the first round and the pairs that gave it |
-| `seeds.csv` | seed | its score, the round it entered, the seed and sampler it came from, and the input it goes back to |
+| `seeds.csv` | seed: those of `input/seeds.csv` and every one added later | its score, the round it entered, the seed and sampler it came from, and the input it goes back to |
 | `pairs.csv` | attempt of a pair | `done`, `empty` or `failed`, how many molecules it gave, how many were new, its rating |
 | `round<n>.csv` | seed and molecule | the round in full (below) |
 
@@ -158,7 +158,7 @@ A run writes five kinds of tables:
 | `source` | the sampler that proposed it (`a\|b` if several did) |
 | `new` | False if an earlier round had it already |
 | one per annotator | its value, empty if it could not be computed |
-| `nearest_seed` | with a `tanimoto` annotator: the seed of `input.csv` that value is about |
+| `nearest_seed` | with a `tanimoto` annotator: the seed of `input/seeds.csv` that value is about |
 | `cutoff_satisfied`, `guardrails_satisfied` | whether it meets the primary's cutoff, and every guard-rail |
 | `tanimoto_to_seed` | its similarity to its own `seed` |
 
@@ -204,7 +204,7 @@ chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and
 chemsampler fetch --local                        # what input/*.csv lists, into this machine
 chemsampler fetch                                # everything input/*.csv lists, after asking
 chemsampler run -p my-run                        # from outside the project, on the default cluster
-chemsampler run --seed-smiles "CCO"              # one seed instead of input/input.csv
+chemsampler run --seed-smiles "CCO"              # one seed instead of input/seeds.csv
 chemsampler run --hpc othercluster              # another profile of config.json
 chemsampler run --local                          # every model on this machine (slow)
 chemsampler resume                               # continue the latest run where it stopped

@@ -58,7 +58,7 @@ def make_project(root):
     """`create_project`, with `MINIMAL_INPUTS` in place of the templates."""
     created = create_project(root)
     folder = Project.load(root).input
-    (folder / "input.csv").unlink()
+    (folder / "seeds.csv").unlink()
     for name, text in MINIMAL_INPUTS.items():
         (folder / name).write_text(text)
     return created

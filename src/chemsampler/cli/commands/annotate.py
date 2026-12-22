@@ -88,7 +88,7 @@ def annotate_cmd(
     for spec in apart:
         click.secho(
             f"  {spec.annotator_id} [{spec.priority}] ({_describe(spec)}): needs a "
-            "seed (input/input.csv); not counted",
+            "seed (input/seeds.csv); not counted",
             fg="yellow",
         )
     primaries = [spec for spec in annotators if spec.priority == "primary"]
