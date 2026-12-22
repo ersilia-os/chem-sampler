@@ -347,10 +347,10 @@ def hub_catalog(tmp_path, monkeypatch):
         [
             CatalogEntry("annotators", "eos4zfy", "MAIP", "Annotation", ""),
             CatalogEntry(
-                "generators", "eos9p57", "CReM Growth", "Sampling", "Generation"
+                "samplers", "eos9p57", "CReM Growth", "Sampling", "Generation"
             ),
             CatalogEntry(
-                "similarity",
+                "samplers",
                 "eos8nyg",
                 "Reference library",
                 "Sampling",

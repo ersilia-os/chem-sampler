@@ -1,6 +1,6 @@
 # Sampling chemical space around a molecule
 
-ChemSampler generates and ranks new candidate molecules around a seed compound, using generative models from the [Ersilia Model Hub](https://ersilia.io/model-hub). It is developed and maintained by the [Ersilia Open Source Initiative](https://ersilia.io).
+ChemSampler generates and ranks new candidate molecules around a seed compound, using generative and similarity-search models from the [Ersilia Model Hub](https://ersilia.io/model-hub). It is developed and maintained by the [Ersilia Open Source Initiative](https://ersilia.io).
 
 > A legacy version of ChemSampler is available in the archived [`chem-sampler-legacy`](https://github.com/ersilia-os/chem-sampler-legacy) repository.
 
@@ -30,7 +30,7 @@ kept per machine and shared by every project.
 
 ```bash
 chemsampler init -p my-run && cd my-run   # a project: input/ and runs/, with template inputs
-$EDITOR input/*.csv                       # the models, the annotators' cutoffs and the seeds
+$EDITOR input/*.csv                       # the seeds, the samplers and the annotators
 chemsampler fetch                         # the images of every model the inputs name
 chemsampler run                           # one round after another, while it improves
 ```
@@ -73,12 +73,11 @@ and `path_to_envs`) is refused with what to change.
 Every model is used at a **major version** (`v1`), given next to it in
 `input/*.csv` and required everywhere: models run from Ersilia's SIF images, one
 per model and major version (`models-sif` in S3). `chemsampler fetch ID@v1 [ID@v1
-...]` (spaces or commas) tells generators, similarity models and annotators apart
-by itself, and needs at least one generator or similarity model. It sets
-`input/generators.csv` and `input/similarity.csv` to the ids and their versions,
-asking before it changes them (`-f`: without asking); `annotators.csv` stays
-yours (its versions are the ones fetched), and fetch says where it disagrees with
-the ids. Without ids, it lists every model `input/*.csv` names and fetches them
+...]` (spaces or commas) tells samplers and annotators apart by itself, and needs
+at least one sampler. It sets `input/samplers.csv` to those ids and their
+versions, asking before it changes it (`-f`: without asking); `annotators.csv`
+stays yours (its versions are the ones fetched), and fetch says where it disagrees
+with the ids. Without ids, it lists every model `input/*.csv` names and fetches them
 once you agree. Either way it is safe to repeat:
 
 - By default the images are downloaded on the cluster, one job per image, into
@@ -94,18 +93,18 @@ once you agree. Either way it is safe to repeat:
 
 ## Inputs
 
-Annotators are required, and so is at least one of similarity and generators.
+Three files in the project's `input/` folder:
 
-| Input | File in `input/` | What it holds |
+| File | Columns | What it holds |
 |---|---|---|
-| similarity | `similarity.csv` | `model,version`: similarity-search models (one or more), `eos8nyg` (Ersilia Reference Library), `eos1bgt` (COCONUT), `eos80al` (Enamine Hit Locator), `eos3pu0` (Enamine Liquid Stock), `eos9b1c` (Molport) or `eos8698` (Enamine REAL sample) |
-| generators | `generators.csv` | `model,version`: generative models |
-| annotators | `annotators.csv` | models or RDKit functions that score molecules, each with a cutoff, a direction and a priority |
-| seeds | `smiles.csv` | the starting molecules, header `smiles`, one per row; each is climbed in turn (`run --seed-smiles` gives one instead) |
+| `input.csv` | `smiles` | the starting molecules (seeds), one per row; each is climbed in turn (`run --seed-smiles` gives one instead) |
+| `samplers.csv` | `model,version` | the models that propose molecules, at least one: generative models and similarity searches in a library, in any mix |
+| `annotators.csv` | `source,model,version,cutoff,direction,priority` | the models or RDKit functions that score molecules |
 
 Exactly one annotator is **primary**, the one optimized; every other one is a
-**guard-rail**, which every candidate must satisfy. A primary with cutoff `nan` has
-none: it is maximised or minimised until a round does not improve. Any annotator can
+**guard-rail**, which every candidate must satisfy and which needs a cutoff. The
+primary's cutoff is optional: left empty, it is maximised or minimised (its
+`direction`) until a round does not improve. Any annotator can
 be either, including the RDKit ones: `mw`, `qed` and
 `tanimoto`, the similarity to the seed of each climb (e.g. `rdkit,tanimoto,0.4,higher,guard-rail`
 keeps candidates near it). Every model is checked against a bundled catalog of what
@@ -116,11 +115,10 @@ picks its winner, and the Python API, in [docs/python.md](docs/python.md).
 ## Running on a cluster
 
 `chemsampler run` sends every model of a round to a Slurm cluster as its own job
-(`--local` runs them here instead: supported, but slow): the similarity and
-generative models side by side, then, once their candidates are put together,
-one job per Hub annotator (`mw`, `qed` and `tanimoto` are computed here). The
-terminal waits, checking every 10 s (every 60 s once a step passes 5 minutes),
-and says how many jobs are pending, running and done; each round is ranked as a
+(`--local` runs them here instead: supported, but slow): the samplers side by
+side, then, once their candidates are put together, one job per Hub annotator
+(`mw`, `qed` and `tanimoto` are computed here). The terminal waits, checking every
+10 s (every 60 s once a step passes 5 minutes), and says how many jobs are pending, running and done; each round is ranked as a
 local run would rank it. Ctrl-C cancels the run's jobs and keeps the rounds
 already finished.
 
@@ -151,7 +149,7 @@ chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and
 chemsampler fetch --local                        # what input/*.csv lists, into this machine
 chemsampler fetch                                # everything input/*.csv lists, after asking
 chemsampler run -p my-run                        # from outside the project, on the default cluster
-chemsampler run --seed-smiles "CCO"              # one seed instead of input/smiles.csv
+chemsampler run --seed-smiles "CCO"              # one seed instead of input/input.csv
 chemsampler run --hpc othercluster              # another profile of config.json
 chemsampler run --local                          # every model on this machine (slow)
 chemsampler resume                               # continue the latest run where it stopped
@@ -159,7 +157,7 @@ chemsampler annotate --smiles "CCO"
 chemsampler annotate --source rdkit --model mw --smiles "CCO"   # one model, no project needed
 chemsampler annotate --source ersilia --model eos9ei3@v1 --smiles "CCO"
 chemsampler catalog                              # the cluster's images: used, release, size
-chemsampler catalog --hub --role generators
+chemsampler catalog --hub --role samplers        # what the Hub offers, generators and libraries
 chemsampler remove eos9p57 --local               # this machine's image, after asking
 chemsampler remove --unused                      # everything input/*.csv does not name
 ```

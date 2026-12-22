@@ -27,7 +27,7 @@ class AnnotatorRow:
 
     source: str
     model: str
-    #: The Hub model's release tag (e.g. "v1.0.0") or "live"; None for rdkit.
+    #: The Hub model's major version (e.g. "v1"); None for rdkit.
     version: str | None
     cutoff: Cutoff
     direction: str
@@ -57,6 +57,8 @@ def parse_cutoff(where: str, direction: str, raw) -> Cutoff:
     """
     Turn a cutoff as written in a file into a number or a `(min, max)` pair.
 
+    An empty one, like `nan`, is no cutoff: NaN.
+
     Parameters
     ----------
     where : str
@@ -70,22 +72,14 @@ def parse_cutoff(where: str, direction: str, raw) -> Cutoff:
     Raises
     ------
     ValueError
-        If the cutoff is empty or unreadable, is a range but the direction is not
-        "range", is a single number but the direction is "range", or a range's min
-        is not lower than its max.
+        If the cutoff is unreadable, is a range but the direction is not "range",
+        is a single number (or empty) but the direction is "range", or a range's
+        min is not lower than its max.
     """
-    if (
-        raw is None
-        or isinstance(raw, bool)
-        or (isinstance(raw, str) and not raw.strip())
-    ):
-        raise ValueError(
-            f"{where}: cutoff is required (write nan for a primary without one, "
-            "to optimize it)"
-        )
-
-    if isinstance(raw, (int, float)):
-        cutoff: Cutoff = float(raw)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        cutoff: Cutoff = math.nan
+    elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        cutoff = float(raw)
     else:
         text = str(raw).strip()
         try:
@@ -163,7 +157,7 @@ def parse_annotator(row: Mapping, where: str) -> AnnotatorRow:
     Parameters
     ----------
     row : Mapping
-        Fields `source`, `model`, `version` (a Hub model's release tag; empty
+        Fields `source`, `model`, `version` (a Hub model's major version; empty
         for an rdkit one), `cutoff`, `direction` and `priority`, and optionally
         `column`. Empty cells count as missing.
     where : str
@@ -180,7 +174,7 @@ def parse_annotator(row: Mapping, where: str) -> AnnotatorRow:
         On an unknown or missing field, a source/model/direction/priority that is
         not allowed, a Hub model without a version or an rdkit one with one, a
         bad cutoff (see `parse_cutoff`), a range on a primary annotator, no
-        cutoff (nan) on a guard-rail, a `weight`, or a column on an rdkit one.
+        cutoff on a guard-rail, a `weight`, or a column on an rdkit one.
     """
     if "weight" in row:
         raise ValueError(f"{where}: {NO_WEIGHT}")
@@ -192,7 +186,7 @@ def parse_annotator(row: Mapping, where: str) -> AnnotatorRow:
         )
 
     values = {name: _clean(row.get(name)) for name in allowed}
-    # the version depends on the source, and an empty cutoff gets its own hint below
+    # the version depends on the source, and a primary may have no cutoff
     missing = [
         n
         for n in REQUIRED_FIELDS
@@ -244,8 +238,8 @@ def parse_annotator(row: Mapping, where: str) -> AnnotatorRow:
 
     if isinstance(cutoff, float) and math.isnan(cutoff) and priority == "guard-rail":
         raise ValueError(
-            f"{where}: a guard-rail needs a cutoff; nan (no cutoff) is only for "
-            "the primary, which is then simply optimized"
+            f"{where}: a guard-rail needs a cutoff; only the primary can go "
+            "without one, and is then simply optimized"
         )
 
     return AnnotatorRow(

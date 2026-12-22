@@ -8,11 +8,10 @@ import pytest
 from chemsampler import store
 from chemsampler.project import Project, create_project
 
-#: One Hub model of each kind, no RDKit rows and no seed: what tests of other
+#: A generator, a similarity model and a Hub annotator, no RDKit rows and no seed: what tests of other
 #: features build on, so they do not change whenever `init`'s templates do.
 MINIMAL_INPUTS = {
-    "similarity.csv": "model,version\neos8nyg,v1\n",
-    "generators.csv": "model,version\neos9taz,v1\n",
+    "samplers.csv": "model,version\neos9taz,v1\neos8nyg,v1\n",
     "annotators.csv": (
         "source,model,version,cutoff,direction,priority\n"
         "ersilia,eos4zfy,v1,0.0,higher,primary\n"
@@ -59,7 +58,7 @@ def make_project(root):
     """`create_project`, with `MINIMAL_INPUTS` in place of the templates."""
     created = create_project(root)
     folder = Project.load(root).input
-    (folder / "smiles.csv").unlink()
+    (folder / "input.csv").unlink()
     for name, text in MINIMAL_INPUTS.items():
         (folder / name).write_text(text)
     return created

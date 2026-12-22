@@ -1,9 +1,8 @@
 """Running a whole `chemsampler run` on a Slurm cluster (`run --hpc NAME`).
 
-Each round, the similarity and generative models run as parallel jobs; once all
-are done their candidates are put together, then every Hub annotator runs as
-its own job (RDKit scores are computed here), and the round is ranked as a
-local run would.
+Each round, the samplers run as parallel jobs; once all are done their
+candidates are put together, then every Hub annotator runs as its own job (RDKit
+scores are computed here), and the round is ranked as a local run would.
 The run itself stays on this machine and reaches the cluster over ssh, copying
 each job's files there and its results back (see `executor`). The profiles are
 under `clusters` in `config.json` in chemsampler's folder (see `profiles`).

@@ -22,12 +22,13 @@ FOLDER_KEYS = {"path_to_input": "input", "path_to_runs": "runs"}
 #: Keys of chemsampler 0.1, when models ran from clones and conda environments.
 OLD_KEYS = ("path_to_model_repositories", "path_to_envs")
 
-#: A first set of inputs: one similarity model, one generator, a Hub annotator
-#: with RDKit guard-rails (each Hub model at its major version), and ibuprofen
-#: as the seed (PubChem CID 3672, InChIKey HEFNNWSXXWATRW-UHFFFAOYSA-N).
+#: A first set of inputs: ibuprofen to start from (PubChem CID 3672, InChIKey
+#: HEFNNWSXXWATRW-UHFFFAOYSA-N), two samplers (a generator and a similarity
+#: model) and a Hub annotator with RDKit guard-rails, each Hub model at its major
+#: version.
 TEMPLATES = {
-    "similarity.csv": "model,version\neos1bgt,v1\n",
-    "generators.csv": "model,version\neos9p57,v1\n",
+    "input.csv": "smiles\nCC(C)CC1=CC=C(C=C1)C(C)C(=O)O\n",
+    "samplers.csv": "model,version\neos9p57,v1\neos1bgt,v1\n",
     "annotators.csv": (
         "source,model,version,cutoff,direction,priority\n"
         "ersilia,eos9ei3,v1,1,lower,primary\n"
@@ -35,7 +36,6 @@ TEMPLATES = {
         "rdkit,qed,,0.5,higher,guard-rail\n"
         "rdkit,tanimoto,,0.4,higher,guard-rail\n"
     ),
-    "smiles.csv": "smiles\nCC(C)CC1=CC=C(C=C1)C(C)C(=O)O\n",
 }
 
 

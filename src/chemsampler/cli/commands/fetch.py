@@ -7,9 +7,6 @@ import click
 from ..create_cli import chemsampler_cli
 from ..options import confirm, mode_options, project_option, resolve_mode, split_ids
 
-#: The input lists `fetch IDS` writes; annotators.csv stays the user's.
-_LISTS = ("generators", "similarity")
-
 
 def _pinned(name: str) -> tuple[str, str]:
     """`eos9p57@v1` -> ("eos9p57", "v1"); the version is required."""
@@ -20,7 +17,7 @@ def _pinned(name: str) -> tuple[str, str]:
 
 
 def _listed(path) -> list[tuple[str, str]] | None:
-    """The (model, version) rows of a model list (none when missing), or None if
+    """The (model, version) rows of samplers.csv (none when missing), or None if
     it is not one."""
     import csv
 
@@ -43,7 +40,7 @@ def _listed(path) -> list[tuple[str, str]] | None:
     is_flag=True,
     default=False,
     help=(
-        "Do not ask: replace the project's model lists, or fetch all they list; "
+        "Do not ask: replace the project's samplers, or fetch all it lists; "
         "and download again an image models-sif has rebuilt since."
     ),
 )
@@ -73,9 +70,8 @@ def fetch_cmd(
         config = str(root / PROJECT_FILE)
         if pinned:
             roles = sort_by_role(list(pinned))
-            samplers = [*roles["generators"], *roles["similarity"]]
-            versions = {m: pinned[m] for m in samplers}
-            _write_lists(Project.load(root).input, roles, versions, force)
+            wanted = [(m, pinned[m]) for m in roles["samplers"]]
+            _write_samplers(Project.load(root).input / "samplers.csv", wanted, force)
             plan = _named(plan_fetch(config), roles, pinned)
         else:
             plan = plan_fetch(config)
@@ -185,34 +181,21 @@ def _what(plan) -> str:
     return f"{len(models)} model(s): {', '.join(models)}" if models else "no model"
 
 
-def _write_lists(input_dir, roles: dict, versions: dict, force: bool) -> None:
-    """Set generators.csv and similarity.csv to the ids, asking before a change."""
-    changes = {}
-    for name in _LISTS:
-        path = input_dir / f"{name}.csv"
-        before = _listed(path)
-        wanted = [(m, versions[m]) for m in roles[name]]
-        if before != wanted:
-            changes[path] = (before, wanted)
-    if not changes:
+def _write_samplers(path, wanted: list[tuple[str, str]], force: bool) -> None:
+    """Set samplers.csv to these models, asking before a change."""
+    before = _listed(path)
+    if before == wanted:
         return
-    for path, (before, wanted) in changes.items():
-        was = "not a list" if before is None else _shown(before) or "none"
-        now = _shown(wanted) or "none (file removed)"
-        click.echo(f"{path.name}: {was} -> {now}")
+    was = "not a list" if before is None else _shown(before) or "none"
+    click.echo(f"{path.name}: {was} -> {_shown(wanted)}")
     if not force and not confirm(
         "Replace?",
-        "fetch would replace the list(s) above; run it with -f to replace them "
+        "fetch would replace the list above; run it with -f to replace it "
         "without asking",
     ):
-        click.echo("Left the lists as they are; nothing fetched.")
+        click.echo("Left the list as it was; nothing fetched.")
         sys.exit(0)
-    for path, (_, wanted) in changes.items():
-        if wanted:
-            rows = "".join(f"{m},{v}\n" for m, v in wanted)
-            path.write_text("model,version\n" + rows)
-        else:  # a run reads a missing list as none; an empty one is an error
-            path.unlink(missing_ok=True)
+    path.write_text("model,version\n" + "".join(f"{m},{v}\n" for m, v in wanted))
 
 
 def _shown(pairs) -> str:
@@ -224,8 +207,7 @@ def _named(plan, roles: dict, pinned: dict):
     Fetch the models named, and say where they and annotators.csv disagree. An
     annotator is fetched at the version annotators.csv gives it, if it has a row.
     """
-    samplers = [*roles["generators"], *roles["similarity"]]
-    named = roles["annotators"]
+    samplers, named = roles["samplers"], roles["annotators"]
     listed = [m for m in plan.model_ids if m not in samplers]  # annotators.csv
     versions = dict(plan.versions)
     for model_id in named:

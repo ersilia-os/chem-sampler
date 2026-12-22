@@ -69,7 +69,6 @@ def project(tmp_path, store_root, monkeypatch):
     _fake_models(store_root)
     root = tmp_path / "proj"
     make_project(root)
-    (root / "input" / "generators.csv").write_text("model,version\neos9taz,v1\n")
     (root / "input" / "annotators.csv").write_text(ANNOTATORS)
     profiles = {
         "test": {
@@ -226,7 +225,7 @@ def test_each_step_of_a_round_is_one_wave_of_jobs_recorded_in_jobs_json(
 
 
 def test_each_seed_s_jobs_and_jobs_json_are_in_its_own_folder(project, cluster):
-    (project / "input" / "smiles.csv").write_text("smiles\nCCO\nCCCO\n")
+    (project / "input" / "input.csv").write_text("smiles\nCCO\nCCCO\n")
 
     result = CliRunner().invoke(
         cli, ["run", "-p", str(project), "--n-rounds", "1", "--hpc", "test"]

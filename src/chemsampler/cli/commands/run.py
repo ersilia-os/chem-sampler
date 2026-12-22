@@ -89,9 +89,8 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
             here = cluster if hpc is None else cluster.for_folder(folder)
             with here as executor, execution.use(executor):
                 summary, candidates_by_round = hill_climb(
-                    inputs.generators,
+                    inputs.samplers,
                     inputs.annotators,
-                    similarity=inputs.similarity,
                     seed_smiles=seed,
                     n_rounds=options["n_rounds"],
                     tolerance=options["tolerance"],
@@ -188,7 +187,7 @@ def _report(seeds, summaries, folders, elapsed: float, verbose: bool, run_dir) -
 @click.option(
     "--seed-smiles",
     default=None,
-    help="One SMILES to start from (default: the seeds in input/smiles.csv).",
+    help="One SMILES to start from (default: the seeds in input/input.csv).",
 )
 @click.option(
     "--n-rounds",
@@ -246,16 +245,16 @@ def run_cmd(
         if spaced or Chem.MolFromSmiles(seed_smiles) is None:
             click.secho(
                 f"--seed-smiles takes one SMILES; RDKit cannot read {seed_smiles!r} "
-                "as one (put several seeds in input/smiles.csv)",
+                "as one (put several seeds in input/input.csv)",
                 fg="red",
             )
             sys.exit(1)
         if seeds:
-            click.secho("--seed-smiles given: ignoring input/smiles.csv", fg="yellow")
+            click.secho("--seed-smiles given: ignoring input/input.csv", fg="yellow")
         seeds = (seed_smiles,)
     if not seeds:
         click.secho(
-            "give a seed: input/smiles.csv (one SMILES per row) or --seed-smiles",
+            "give a seed: input/input.csv (one SMILES per row) or --seed-smiles",
             fg="red",
         )
         sys.exit(1)

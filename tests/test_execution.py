@@ -34,15 +34,15 @@ class RecordingExecutor(execution.LocalExecutor):
 class Neighbours:
     model_id = "sim"
 
-    def search_by_model(self, seed_smiles):
-        return {"sim": ["CCC"]}
+    def sample(self, seed_smiles):
+        return ["CCC"]
 
 
 class Generator:
     model_id = "gen"
 
-    def generate_by_model(self, seed_smiles):
-        return {"gen": ["CCN"]}
+    def sample(self, seed_smiles):
+        return ["CCN"]
 
 
 class Scores:
@@ -65,16 +65,15 @@ def test_each_step_of_a_round_reaches_the_executor_as_one_batch():
 
     with execution.use(recorder):
         hill_climb(
-            Generator(),
+            [Generator(), Neighbours()],
             annotators,
-            similarity=Neighbours(),
             seed_smiles="CCO",
             n_rounds=1,
         )
 
     assert recorder.batches == [
         ("Round 0 · annotation", 2),  # both annotators score the seed together
-        ("Round 1 · sampling", 2),  # the generators and the similarity search
+        ("Round 1 · sampling", 2),  # both samplers
         ("Round 1 · annotation", 2),
     ]
 

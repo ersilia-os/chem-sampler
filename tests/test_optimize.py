@@ -4,8 +4,7 @@ import pandas as pd
 import pytest
 
 from chemsampler.models.annotator import TanimotoAnnotator
-from chemsampler.models.generator import SeedRequiredError
-from chemsampler.models.similarity import HubSimilarity
+from chemsampler.models.sampler import SeedRequiredError
 from chemsampler.models.spec import AnnotatorSpec
 from chemsampler.optimize import annotate, hill_climb, write_results
 from chemsampler.utils.logging import logger
@@ -20,10 +19,10 @@ class StubGenerator:
         self._candidates_by_round = list(candidates_by_round)
         self._call_count = 0
 
-    def generate_by_model(self, seed_smiles):
+    def sample(self, seed_smiles):
         candidates = self._candidates_by_round[self._call_count]
         self._call_count += 1
-        return {self.model_id: list(candidates)}
+        return list(candidates)
 
 
 class StubAnnotator:
@@ -521,7 +520,7 @@ def test_write_results_creates_output_dir_including_parents(tmp_path):
     assert (tmp_path / "a" / "b" / "c" / "summary.csv").exists()
 
 
-# --- similarity -----------------------------------------------------------------
+# --- several samplers -----------------------------------------------------------
 
 
 class StubSimilarity:
@@ -533,10 +532,10 @@ class StubSimilarity:
         self._neighbours = neighbours
         self.model_id = model_id
 
-    def search_by_model(self, seed_smiles):
+    def sample(self, seed_smiles):
         if seed_smiles is None:
             raise SeedRequiredError(f"{self.model_id} requires a seed molecule")
-        return {self.model_id: list(self._neighbours)}
+        return list(self._neighbours)
 
 
 def _score_only(scores):
@@ -551,9 +550,8 @@ def test_similarity_candidates_join_the_generators_and_keep_provenance():
     annotators = _score_only({"CCO": 1.0, "CCC": 2.0, "CCN": 3.0})
 
     summary, candidates_by_round = hill_climb(
-        StubGenerator([["CCC"]]),
+        [StubGenerator([["CCC"]]), StubSimilarity(["CCN", "CCC"])],
         annotators,
-        similarity=StubSimilarity(["CCN", "CCC"]),
         seed_smiles="CCO",
         n_rounds=1,
     )
@@ -579,9 +577,8 @@ def test_similarity_is_skipped_with_a_warning_when_there_is_no_seed(
 
     with caplog.at_level("WARNING"):
         _, candidates_by_round = hill_climb(
-            StubGenerator([["CCC"]]),
+            [StubGenerator([["CCC"]]), StubSimilarity(["CCN"])],
             annotators,
-            similarity=StubSimilarity(["CCN"]),
             n_rounds=1,
         )
 
@@ -590,15 +587,6 @@ def test_similarity_is_skipped_with_a_warning_when_there_is_no_seed(
         "stub_sim" in r.message and "requires a seed" in r.message
         for r in caplog.records
     )
-
-
-def test_similarity_model_is_rejected_as_generator():
-    with pytest.raises(TypeError, match="similarity="):
-        hill_climb(
-            HubSimilarity("eos8nyg", "v1"),
-            _score_only({"CCO": 1.0}),
-            seed_smiles="CCO",
-        )
 
 
 # --- guard-rails --------------------------------------------------------------------
@@ -748,34 +736,15 @@ def test_annotate_accepts_guard_rails_alone_and_reports_them():
     assert row["guardrails_satisfied"]
 
 
-# --- a similarity model without a generator -----------------------------------------
-
-
-def test_a_similarity_model_can_drive_a_run_alone():
-    annotators = _score_only({"CCO": 1.0, "CCC": 2.0, "CCN": 3.0})
-
-    summary, candidates_by_round = hill_climb(
-        None,
-        annotators,
-        similarity=StubSimilarity(["CCN", "CCC"]),
-        seed_smiles="CCO",
-        n_rounds=1,
-    )
-
-    assert set(candidates_by_round[1]["source"]) == {"stub_sim"}
-    assert summary.iloc[-1]["smiles"] == "CCN"
-
-
-def test_several_similarity_models_all_propose_candidates():
+def test_every_sampler_proposes_candidates():
     annotators = _score_only({"CCO": 1.0, "CCC": 2.0, "CCN": 3.0, "CCCl": 4.0})
 
     summary, candidates_by_round = hill_climb(
-        None,
-        annotators,
-        similarity=[
+        [
             StubSimilarity(["CCN"], model_id="sim_a"),
             StubSimilarity(["CCCl", "CCC"], model_id="sim_b"),
         ],
+        annotators,
         seed_smiles="CCO",
         n_rounds=1,
     )
@@ -785,9 +754,10 @@ def test_several_similarity_models_all_propose_candidates():
     assert summary.iloc[-1]["smiles"] == "CCCl"
 
 
-def test_a_run_needs_a_generator_or_a_similarity_model():
-    with pytest.raises(ValueError, match="generator, a similarity model"):
-        hill_climb(None, _score_only({"CCO": 1.0}), seed_smiles="CCO")
+def test_a_run_needs_a_sampler():
+    for none in ([], None):
+        with pytest.raises(ValueError, match="at least one sampler"):
+            hill_climb(none, _score_only({"CCO": 1.0}), seed_smiles="CCO")
 
 
 # --- a run stopped midway keeps its finished rounds -------------------------------
@@ -800,10 +770,10 @@ class StoppingGenerator(StubGenerator):
         super().__init__(candidates_by_round)
         self._error = error
 
-    def generate_by_model(self, seed_smiles):
+    def sample(self, seed_smiles):
         if self._call_count == len(self._candidates_by_round):
             raise self._error
-        return super().generate_by_model(seed_smiles)
+        return super().sample(seed_smiles)
 
 
 def _higher(annotator_id, scores, cutoff=float("-inf")):

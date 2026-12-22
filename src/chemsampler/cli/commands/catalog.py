@@ -12,7 +12,7 @@ from ..options import (
     where_images,
 )
 
-_ROLES = ["generators", "similarity", "annotators"]
+_ROLES = ["samplers", "annotators"]
 
 
 @chemsampler_cli.command(
@@ -163,7 +163,7 @@ def _show_images(fetched: dict, role, config, hpc) -> None:
 
 
 def _show_hub(fetched: set, role) -> None:
-    from ...hub.catalog import ROLES, SIMILARITY_MODEL_IDS
+    from ...hub.catalog import ROLES
 
     catalog = _read_catalog()
     if catalog is None:
@@ -184,15 +184,15 @@ def _show_hub(fetched: set, role) -> None:
             click.echo(
                 f"  {each:<11} {catalog.count(each):>4} models, {present} fetched"
             )
-        click.echo("List one kind with --role generators|similarity|annotators.")
+        click.echo("List one kind with --role samplers|annotators.")
         return
 
     width = max((len(e.identifier) for e in entries), default=5)
     for e in entries:
-        notes = []
+        notes = [e.subtask.lower()] if e.subtask else []
         if e.identifier in fetched:
             notes.append("fetched")
-        if e.role == "similarity" and e.identifier not in SIMILARITY_MODEL_IDS:
+        if not e.supported:
             notes.append("not supported by chemsampler")
         suffix = f"  [{', '.join(notes)}]" if notes else ""
         click.echo(f"  {e.identifier:<{width}}  {e.title}{suffix}")

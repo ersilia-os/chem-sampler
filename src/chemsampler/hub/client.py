@@ -10,11 +10,10 @@ from ..utils.logging import logger
 from . import sif
 
 #: Hub models that look up a seed's nearest neighbours in a reference library
-#: instead of generating molecules. Only these can back a `HubSimilarity`, and
-#: `HubGenerator` and `HubAnnotator` refuse them: the Ersilia Reference Library,
-#: COCONUT natural products, the Enamine Hit Locator, Enamine Liquid Stock,
-#: Molport and the Enamine REAL sample. The Hub's other similarity models call
-#: outside services.
+#: instead of generating molecules. Only these can be samplers: the Ersilia
+#: Reference Library, COCONUT natural products, the Enamine Hit Locator, Enamine
+#: Liquid Stock, Molport and the Enamine REAL sample. The Hub's other similarity
+#: models call outside services.
 SIMILARITY_MODEL_IDS = frozenset(
     {"eos8nyg", "eos1bgt", "eos80al", "eos3pu0", "eos9b1c", "eos8698"}
 )

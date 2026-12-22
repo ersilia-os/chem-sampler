@@ -46,7 +46,7 @@ class HubAnnotator:
         if model_id in SIMILARITY_MODEL_IDS:
             raise ValueError(
                 f"{model_id} is a similarity-search model, not an annotator; "
-                "use HubSimilarity"
+                "use HubSampler"
             )
         self.model_id = model_id
         self.column = column

@@ -13,8 +13,7 @@ the cluster's disk, and the cluster never needs chemsampler installed.
 
 ## What a round does
 
-1. The similarity models and the generative models start together, one job each,
-   on the current best molecule.
+1. The samplers start together, one job each, on the current best molecule.
 2. When all of them are done, their candidates are put together (as a local run
    does).
 3. Every Hub annotator starts, one job each; the RDKit ones (`mw`, `qed`,

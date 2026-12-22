@@ -67,5 +67,5 @@ def test_null_scores_are_dropped_and_warned(annotator, caplog):
 def test_rejects_similarity_model(monkeypatch):
     monkeypatch.setattr("chemsampler.models.hub_annotator.HubModel", FakeHubModel)
 
-    with pytest.raises(ValueError, match="HubSimilarity"):
+    with pytest.raises(ValueError, match="HubSampler"):
         HubAnnotator("eos8nyg", "v1")

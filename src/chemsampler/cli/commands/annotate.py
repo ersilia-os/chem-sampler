@@ -100,7 +100,7 @@ def annotate_cmd(
             for label, value in per_seed.items()
             if label.startswith(f"{spec.annotator_id} ")
         ]
-        why = "; ".join(lines) if lines else "needs a seed (input/smiles.csv)"
+        why = "; ".join(lines) if lines else "needs a seed (input/input.csv)"
         click.secho(
             f"  {spec.annotator_id} [{spec.priority}] ({_describe(spec)}): {why}; "
             "not counted",

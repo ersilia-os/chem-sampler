@@ -61,6 +61,12 @@ def resume_cmd(path: str | None, run: str | None) -> None:
                 f"{run_dir.name} was made by an older chemsampler, whose models ran "
                 "from clones and conda environments: start it again"
             )
+        if "samplers" not in record:
+            raise ValueError(
+                f"{run_dir.name} was made by an older chemsampler, before "
+                "generators and similarity models were one list of samplers: start "
+                "it again"
+            )
         if not record["run"]["verbose"]:
             logger.set_quiet_mode(True)
         record["run"].setdefault("project", root.name)  # runs before run ids

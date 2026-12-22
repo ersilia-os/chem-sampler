@@ -10,7 +10,7 @@
 ## Purpose
 
 Help a chemist run `chemsampler run` without needing to hand-write the
-input files (similarity, generators and annotators CSVs) or remember the CLI flags. The skill's job is to
+input files (`input.csv`, `samplers.csv` and `annotators.csv`) or remember the CLI flags. The skill's job is to
 ask a small number of questions, build the input CSVs, invoke the CLI, and
 report the result — not to reimplement any optimization logic itself.
 
@@ -23,7 +23,7 @@ tool's own CLI rather than importing its Python classes directly.
 **This skill only guides the user through the chemsampler pipeline. It never
 makes a decision that belongs to the user.** Every choice that shapes a run —
 which annotators, cutoffs and directions; which one is primary; the seed; any
-Tanimoto constraint; which generators; the number of rounds and tolerance;
+Tanimoto constraint; which samplers; the number of rounds and tolerance;
 whether to run at all; whether to run another round — is the user's.
 
 What the skill does:
@@ -40,7 +40,7 @@ What the skill does:
 What the skill never does:
 - Silently pick, default or infer a value the user has not seen and agreed
   to. A default is a proposal until the user accepts it.
-- Drop, add or reorder annotators or generators, or change a cutoff, on its
+- Drop, add or reorder annotators or samplers, or change a cutoff, on its
   own, even when its own analysis says that would help. It says so and lets
   the user decide.
 - Run anything — including the baseline check in step 6 and any follow-up
@@ -107,7 +107,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    other annotator is a guard-rail (`chemsampler run` refuses two primaries). If
    the user has several objectives, help them pick the one to optimize and turn
    the others into guard-rails with a cutoff each. The primary's cutoff may be
-   `nan`: it then has none, and the run maximises or minimises it (per its
+   left empty: it then has none, and the run maximises or minimises it (per its
    direction) until a round stops improving or `--n-rounds` runs out. With a
    cutoff, the run also stops as soon as the cutoff is met. Each round, the
    winner is the best primary value among the candidates that pass every
@@ -118,7 +118,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    authoritative source (PubChem) and confirm by **InChIKey** before using it
    — never write a SMILES from memory (see `CLAUDE.md`) — and show the user
    what it resolved to so they can confirm it is the compound they meant. They
-   go in the project's `input/smiles.csv` (header `smiles`, one SMILES per row).
+   go in the project's `input/input.csv` (header `smiles`, one SMILES per row).
    With several, each seed is climbed in turn, in its own folder of the run
    (`seed1/`, `seed2/`, ...), so the run takes about that many times longer.
    `run --seed-smiles` gives a single seed instead of the file.
@@ -185,12 +185,11 @@ When unsure whether something is the user's call, treat it as theirs and ask.
      hypothesis for the Tanimoto part: aspirin's Murcko scaffold is only
      benzene, so a scaffold-preserving generator can still land far from it
      in fingerprint space. Treat `eos6ost`'s behaviour as seed-dependent
-     until measured, and prefer measurement over its docstring either way.
+     until measured, and prefer measurement over its description either way.
    - **State this as a recommendation, not a fact, but weight real
      evidence over documentation when you have it.** Absent measured data,
      this is qualitative guidance from each generator's documented behavior
-     (see the docstring in `src/chemsampler/models/generator.py`) — say so,
-     and let the user override it. The generators of the former default list have measured
+     (its card in the Hub) — say so, and let the user override it. The generators of the former default list have measured
      Tanimoto figures (#1919); any other Hub generator does not, so say so
      when recommending one. When step 11's empirical
      `source`/`tanimoto_to_seed` history is available from a prior run
@@ -198,13 +197,13 @@ When unsure whether something is the user's call, treat it as theirs and ask.
      guessing from docs — that's exactly how the `eos6ost` finding above
      was made.
 
-7. **Generators and similarity.** There is no built-in generator list: propose
+7. **Samplers.** Generators and similarity models go in one list,
+   `samplers.csv`, in any mix, at least one. There is no built-in list: propose
    one (the template `chemsampler init` writes is a starting point), adjusted by
    step 6's recommendation, and show it. The user accepts
-   it or removes/adds generators; the final list is theirs, and the skill
+   it or removes/adds samplers; the final list is theirs, and the skill
    never drops or adds one on its own. Whatever the user confirms is what
-   step 9 writes to `generators.csv`. A similarity model is optional (at least
-   one of similarity and generators is needed), one or several, from six:
+   step 9 writes to `samplers.csv`. The similarity models are six:
    `eos8nyg` (Ersilia Reference Library), `eos1bgt` (COCONUT natural products),
    `eos80al` (Enamine Hit Locator), `eos3pu0` (Enamine Liquid Stock), `eos9b1c`
    (Molport) or `eos8698` (Enamine REAL sample). Propose the library that fits the
@@ -215,12 +214,11 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    newer than the catalog) or is labelled for another role is refused with a
    message; relay it and let the user decide. If the user says a model should be
    there, suggest `chemsampler catalog --update`, which refreshes the catalog from the Hub.
-   Similarity and generators are each optional, but at least one is needed.
    `chemsampler fetch <ID@v1 ...>` (the samplers and the Hub annotators, each
    with its major version, always required; `mw`, `qed` and `tanimoto` need
-   nothing) writes `generators.csv` and `similarity.csv` as `model,version` and
+   nothing) writes `samplers.csv` as `model,version` and
    downloads the models' SIF images (on the cluster by default, `--local` here);
-   it asks before it replaces those lists (`-f` does not ask), and leaves
+   it asks before it replaces that list (`-f` does not ask), and leaves
    `annotators.csv` to be written from step 1, with each Hub annotator's
    `version` (`v1`; empty for rdkit rows). Plain `chemsampler fetch` fetches
    everything the CSVs list, after asking. An image `models-sif` has rebuilt
@@ -250,7 +248,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
 9. **Where the run lives.** Every run needs a project: if there is none,
    propose `chemsampler init -p <name>` (one per analysis; it refuses a folder
    that exists). Write the CSVs (and
-   `smiles.csv` with the seeds) into its `input/` folder and let `run` pick its own dated folder under `runs/`,
+   `input.csv` with the seeds) into its `input/` folder and let `run` pick its own dated folder under `runs/`,
    which also stores an `inputs.json` of what was resolved — no output folder
    to choose and nothing stale to inherit. Give `-p <project>` to every command
    unless the working directory is inside the project.
@@ -268,15 +266,15 @@ When unsure whether something is the user's call, treat it as theirs and ask.
 11. **Report the result and check generator performance.** Don't just dump
     `summary.csv`/`round<n>.csv` — interpret them into a short, structured
     summary, e.g.:
-    - Total number of candidates generated (across all generators, that round).
-    - Per generator: how many candidates it contributed; for any generator
+    - Total number of candidates generated (across all samplers, that round).
+    - Per sampler: how many candidates it contributed; for any sampler
       that contributed 0 (chemsampler already logs a warning for this),
       say so explicitly and explain why if known (e.g. a generator that
       only accepts certain scaffold types, or the seed being outside its
       working range) rather than silently omitting it.
     - The best primary score achieved, plus that candidate's
       `tanimoto_to_seed`, for each seed.
-    - Which generator took the most wall-clock time, if that's visible
+    - Which sampler took the most wall-clock time, if that's visible
       (e.g. from timing chemsampler itself logs, or from run duration) —
       useful for the user to know which model is the bottleneck when
       iterating.
@@ -289,9 +287,9 @@ When unsure whether something is the user's call, treat it as theirs and ask.
     Point to the per-round CSVs for full detail rather than reproducing
     them wholesale in chat. Also close the loop on step 6's generator
     guidance empirically: each round's CSV already has a `source` column
-    (which generator(s) produced each candidate) and `tanimoto_to_seed`. If one generator's candidates are consistently
+    (which sampler(s) produced each candidate) and `tanimoto_to_seed`. If one sampler's candidates are consistently
     filtered out by the Tanimoto gate, or it contributed nothing at all,
-    tell the user and suggest dropping it from `generators.csv` for a
+    tell the user and suggest dropping it from `samplers.csv` for a
     re-run rather than silently carrying dead weight; the user decides.
 
 ## Open questions (not yet resolved — do not guess)

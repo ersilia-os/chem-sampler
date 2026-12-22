@@ -2,14 +2,12 @@ import dataclasses
 import logging
 import math
 import os
-from functools import partial
 
 import pandas as pd
 
 from . import execution
 from .models.annotator import NEEDS_SEED, TanimotoAnnotator
-from .models.generator import SeedRequiredError
-from .models.similarity import HubSimilarity
+from .models.sampler import SamplerPool
 from .models.spec import (
     AnnotatorDirection,
     AnnotatorSpec,
@@ -93,10 +91,9 @@ def _save_round(checkpoint, round_num: int, table: pd.DataFrame) -> None:
 
 
 def hill_climb(
-    generator,
+    samplers,
     annotators: list[AnnotatorSpec],
     *,
-    similarity: HubSimilarity | list[HubSimilarity] | None = None,
     seed_smiles: str | None = None,
     n_rounds: int = 5,
     tolerance: float = 0.0,
@@ -127,18 +124,14 @@ def hill_climb(
 
     Parameters
     ----------
-    generator : object or None
-        Any object exposing `.generate_by_model(seed_smiles: str | None) ->
-        dict[str, list[str]]` (e.g. `HubGenerator` or a `GeneratorPool`). May be
-        `None` when `similarity` is given.
+    samplers : object or list of objects
+        What proposes each round's candidates around the current best molecule:
+        one or more objects with a `model_id` and a `sample(seed_smiles) ->
+        list[str]` method (e.g. `HubSampler`, a generative or similarity-search
+        model). One that needs a seed is skipped with a warning when there is
+        none.
     annotators : list[AnnotatorSpec]
         Exactly one primary; the rest are guard-rails.
-    similarity : HubSimilarity or list of HubSimilarity, optional
-        Similarity-search models whose nearest neighbours of the current best
-        molecule join each round's candidates next to the generator's, or are
-        the only candidates when `generator` is `None`. Kept separate from
-        `generator`, which only takes generative models. Skipped with a warning
-        when there is no seed to search from.
     seed_smiles : str, optional
         SMILES of the starting molecule. If `None`, the first round's winner is
         unconditionally the new best. Required if a `TanimotoAnnotator` is among
@@ -172,12 +165,10 @@ def hill_climb(
     Raises
     ------
     ValueError
-        If neither `generator` nor `similarity` is given, `annotators` is empty,
+        If there is no sampler, `annotators` is empty,
         has no primary or more than one, has duplicate or reserved
         `annotator_id` values, a `TanimotoAnnotator` is given without a seed, or
         the seed can't be scored by the primary.
-    TypeError
-        If `generator` is a `HubSimilarity`: pass it as `similarity` instead.
 
     Notes
     -----
@@ -192,23 +183,14 @@ def hill_climb(
     was interrupted is run again whole. Calling again with other arguments than
     the first time gives a run that neither call describes.
     """
-    if isinstance(generator, HubSimilarity):
-        raise TypeError(
-            f"{generator.model_id} is a similarity-search model, not a generator; "
-            "pass it as hill_climb(similarity=...)"
-        )
-    if similarity is None:
-        similarity = []
-    elif not isinstance(similarity, (list, tuple)):
-        similarity = [similarity]
-    if generator is None and not similarity:
-        raise ValueError("give a generator, a similarity model, or both")
+    if not isinstance(samplers, (list, tuple)):
+        samplers = [] if samplers is None else [samplers]
+    if not samplers:
+        raise ValueError("give at least one sampler")
+    pool = SamplerPool(samplers)
     _validate_annotators(annotators)
     annotators = _with_seed(annotators, seed_smiles)
     primary = _primary(annotators)
-
-    if similarity:
-        generator = _CandidateSources(generator, similarity)
 
     history = []
     candidates_by_round: dict[int, pd.DataFrame] = {}
@@ -257,7 +239,7 @@ def hill_climb(
             logger.info(f"Round 0: seed score = {seed_score}")
 
         stage_history, stage_candidates = _run(
-            generator,
+            pool,
             annotators,
             seed_smiles,
             n_rounds,
@@ -287,7 +269,7 @@ def annotate(
 
     A fast, single-shot counterpart to `hill_climb`: no generation, no rounds.
     Useful for checking a candidate seed's baseline, or spot-checking any
-    molecule, before committing to a generator and a full run.
+    molecule, before committing to samplers and a full run.
 
     Parameters
     ----------
@@ -345,38 +327,6 @@ def write_results(
         round_table.to_csv(
             os.path.join(output_dir, f"round{round_num}.csv"), index=False
         )
-
-
-class _CandidateSources:
-    """A generator and similarity models behind `hill_climb`'s one-generator interface."""
-
-    def __init__(self, generator, similarity: list[HubSimilarity]):
-        self._generator = generator
-        self._similarity = similarity
-        # The per-round log line reads `.generators`; a lone generator has none.
-        generators = (
-            [] if generator is None else getattr(generator, "generators", [generator])
-        )
-        self.generators = [*generators, *similarity]
-
-    def generate_by_model(self, seed_smiles: str | None) -> dict[str, list[str]]:
-        # the generators and the similarity search run side by side on a cluster
-        calls = [] if self._generator is None else [self._generator.generate_by_model]
-        calls.extend(
-            partial(self._search_by_model, model) for model in self._similarity
-        )
-        by_model = {}
-        for found in execution.current().map(lambda call: call(seed_smiles), calls):
-            by_model.update(found)
-        return by_model
-
-    @staticmethod
-    def _search_by_model(model, seed_smiles: str | None) -> dict[str, list[str]]:
-        try:
-            return model.search_by_model(seed_smiles)
-        except SeedRequiredError:
-            logger.warning(f"{model.model_id}: requires a seed molecule, skipped")
-            return {}
 
 
 def _primaries(annotators: list[AnnotatorSpec]) -> list[AnnotatorSpec]:
@@ -555,7 +505,7 @@ def _improved(
 
 
 def _run_rounds(
-    generator,
+    pool: SamplerPool,
     annotators: list[AnnotatorSpec],
     seed_smiles: str | None,
     n_rounds: int,
@@ -565,7 +515,7 @@ def _run_rounds(
     pick_winner,
     checkpoint=None,
 ) -> tuple[list[dict], dict[int, pd.DataFrame]]:
-    """The loop: generate -> score -> pick_winner -> compare.
+    """The loop: sample -> score -> pick_winner -> compare.
 
     A round whose table is already in `checkpoint` is read back, not run again.
     """
@@ -584,7 +534,7 @@ def _run_rounds(
                 )
             else:
                 round_table = _new_round(
-                    generator, annotators, seed_smiles, round_num, best_smiles
+                    pool, annotators, seed_smiles, round_num, best_smiles
                 )
                 _save_round(checkpoint, round_num, round_table)
             candidates_by_round[round_num] = round_table
@@ -642,7 +592,7 @@ def _run_rounds(
 
 
 def _new_round(
-    generator,
+    pool: SamplerPool,
     annotators: list[AnnotatorSpec],
     seed_smiles: str | None,
     round_num: int,
@@ -653,22 +603,18 @@ def _new_round(
         logger.logger.setLevel(logging.ERROR)
     try:
         with execution.stage(f"Round {round_num} · sampling"):
-            by_model = generator.generate_by_model(best_smiles)
+            by_model = pool.sample_by_model(best_smiles)
     finally:  # a run stopped here must not leave the log silenced
         if logger._quiet_mode:
             logger.logger.setLevel(logging.INFO)
     if logger._quiet_mode:
         logger.info(f"Round {round_num}: running...")
     else:
-        if hasattr(generator, "generators"):
-            gen_ids = [g.model_id for g in generator.generators]
-        else:
-            gen_ids = list(by_model.keys()) if by_model else ["unknown"]
-        gen_str = ", ".join(gen_ids)
+        sampler_str = ", ".join(by_model)
         ann_ids = [spec.annotator_id for spec in annotators]
         ann_str = ", ".join(ann_ids)
         logger.info(
-            f"Round {round_num}: Generators: {gen_str}. Annotators: {ann_str}. Running..."
+            f"Round {round_num}: Samplers: {sampler_str}. Annotators: {ann_str}. Running..."
         )
 
     source_by_smiles: dict[str, list[str]] = {}
@@ -692,7 +638,7 @@ def _new_round(
 
 
 def _run(
-    generator,
+    pool: SamplerPool,
     annotators: list[AnnotatorSpec],
     seed_smiles: str | None,
     n_rounds: int,
@@ -735,7 +681,7 @@ def _run(
         return row["smiles"], row[aid]
 
     return _run_rounds(
-        generator,
+        pool,
         annotators,
         seed_smiles,
         n_rounds,

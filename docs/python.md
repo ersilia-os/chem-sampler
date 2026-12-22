@@ -1,6 +1,7 @@
 # How a run works, and the Python API
 
-Generators and similarity models propose molecules, and annotators score them.
+Samplers (generators and similarity models) propose molecules, and annotators
+score them.
 `hill_climb` alternates the two, promoting each round's best candidate to seed the
 next round. Exactly one annotator is **primary** (optimized); every other one is
 a **guard-rail** (a candidate that does not satisfy it never wins). A lighter
@@ -18,9 +19,9 @@ or rounds, which is handy for checking a seed's baseline.
 
 The run stops when a round does not improve, when no candidate passes the
 guard-rails (the best stays the previous round's, or the seed), when the
-primary's cutoff is met, or after `n_rounds`. A primary whose cutoff is `nan`
-has none: it is optimized until a round does not improve or the rounds run out.
-An infinite cutoff never stops a run early either.
+primary's cutoff is met, or after `n_rounds`. A primary without a cutoff (empty in
+the CSV, `nan` in Python) is optimized until a round does not improve or the
+rounds run out. An infinite cutoff never stops a run early either.
 
 ## From Python
 
@@ -28,20 +29,19 @@ An infinite cutoff never stops a run early either.
 from chemsampler.config import load_inputs
 from chemsampler.optimize import hill_climb
 
-# run from inside a project: its inputs, its seeds (input/smiles.csv) and the
+# run from inside a project: its inputs, its seeds (input/input.csv) and the
 # store's models are found for you; this climbs from the first seed
 inputs = load_inputs()
 summary, candidates_by_round = hill_climb(
-    inputs.generators,
+    inputs.samplers,
     inputs.annotators,
-    similarity=inputs.similarity,
     seed_smiles=inputs.seeds[0],
 )
 ```
 
 `summary` has one row per round (`round`, `smiles`, `score`, `is_new_best`).
 `candidates_by_round[n]` has one row per candidate considered in round `n`, best
-first, with its source model, every annotator's value, `cutoff_satisfied` (the
+first, with its `source` sampler, every annotator's value, `cutoff_satisfied` (the
 primary's; empty when it has no cutoff), `guardrails_satisfied` (only candidates
 where it is true can win) and `tanimoto_to_seed` (only if a seed was given).
 To limit similarity to the seed, add a Tanimoto annotator, e.g.
@@ -53,8 +53,7 @@ computed with chemsampler's own RDKit, in this process.
 `seed_smiles` is optional (but required with a Tanimoto annotator); without one, round 1 is unconditionally the new
 best, but every Hub model needs a seed to run, so pass one in practice.
 
-`hill_climb`'s generator may be `None` when a similarity model is given, and
-`similarity` takes one model or a list. Models
-the code does not know are rejected: generators must be labelled Sampling /
-Generation in the catalog, the similarity models Sampling / Similarity search, and
-annotators Annotation.
+`hill_climb` takes one sampler or a list, e.g.
+`[HubSampler("eos9p57", "v1"), HubSampler("eos1bgt", "v1")]` (from
+`chemsampler.models.sampler`). `load_inputs` refuses a model the catalog does not
+know or labels for another role; samplers built by hand are not checked.

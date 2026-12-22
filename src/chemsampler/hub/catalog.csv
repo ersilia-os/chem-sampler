@@ -1,41 +1,41 @@
 # chemsampler catalog, built 2026-12-21, ersilia 0.1.62
 role,identifier,title,task,subtask
-generators,eos2401,SAFE-GPT ring-seeded growth,Sampling,Generation
-generators,eos4q1a,CReM mutate-based structure generation,Sampling,Generation
-generators,eos4qda,FasmiFra molecule generator,Sampling,Generation
-generators,eos55vx,CoCoGraph Formula-Preserving Generation,Sampling,Generation
-generators,eos57bx,REINVENT 4 Mol2MolScaffold,Sampling,Generation
-generators,eos5j3l,Ensemble-Conditioned Molecular Design,Sampling,Generation
-generators,eos633t,Scaffold-based generation with MoLeR,Sampling,Generation
-generators,eos694w,REINVENT 4 Mol2MolMediumSimilarity,Sampling,Generation
-generators,eos69e6,Pharmacophore-guided molecular generation,Sampling,Generation
-generators,eos6a1h,CoCoGraph Small-Fragment Inpainting,Sampling,Generation
-generators,eos6ost,REINVENT 4 LibInvent,Sampling,Generation
-generators,eos80sj,ANNalog Scaffold Hopping,Sampling,Generation
-generators,eos84nf,GenMol Superstructure Generation,Sampling,Generation
-generators,eos8fma,STONED analogue generation by SELFIES mutation,Sampling,Generation
-generators,eos8vud,SQUID 3D shape generation,Sampling,Generation
-generators,eos8zvb,PyMolGen Drug-Like Molecule Generation,Sampling,Generation
-generators,eos92m1,TransPharmer Pharmacophore-Informed Molecule Generation,Sampling,Generation
-generators,eos935d,MetaTrans: human drug metabolites,Sampling,Generation
-generators,eos9p57,CReM Growth-Based Structure Generation,Sampling,Generation
-generators,eos9taz,MoLeR scaffold completion with fragment seeds,Sampling,Generation
-similarity,eos1bgt,COCONUT Library Similarity,Sampling,Similarity search
-similarity,eos1d7r,Small World Zinc search,Sampling,Similarity search
-similarity,eos1noy,ChEMBL Molecular Sampler,Sampling,Similarity search
-similarity,eos2a9n,Similarity search in ChEMBL,Sampling,Similarity search
-similarity,eos2hzy,PubChem Molecular Sampler,Sampling,Similarity search
-similarity,eos3e6s,ChEMBL decoy sampler,Sampling,Similarity search
-similarity,eos3kcw,Small World Wuxi search,Sampling,Similarity search
-similarity,eos3pu0,Enamine Liquid Stock Similarity,Sampling,Similarity search
-similarity,eos4b8j,GDBChEMBL similarity search,Sampling,Similarity search
-similarity,eos6ru3,WHALES similarity search on 600k molecules from Q-Mug,Sampling,Similarity search
-similarity,eos80al,Enamine Hit Locator Similarity,Sampling,Similarity search
-similarity,eos8698,Enamine REAL Sample Similarity,Sampling,Similarity search
-similarity,eos8nyg,Ersilia Reference Library Similarity,Sampling,Similarity search
-similarity,eos9b1c,Molport Library Similarity,Sampling,Similarity search
-similarity,eos9c7k,"Similarity search in ChEMBL, DrugBank and UNPD",Sampling,Similarity search
-similarity,eos9ueu,Small World Enamine REAL search,Sampling,Similarity search
+samplers,eos1bgt,COCONUT Library Similarity,Sampling,Similarity search
+samplers,eos1d7r,Small World Zinc search,Sampling,Similarity search
+samplers,eos1noy,ChEMBL Molecular Sampler,Sampling,Similarity search
+samplers,eos2401,SAFE-GPT ring-seeded growth,Sampling,Generation
+samplers,eos2a9n,Similarity search in ChEMBL,Sampling,Similarity search
+samplers,eos2hzy,PubChem Molecular Sampler,Sampling,Similarity search
+samplers,eos3e6s,ChEMBL decoy sampler,Sampling,Similarity search
+samplers,eos3kcw,Small World Wuxi search,Sampling,Similarity search
+samplers,eos3pu0,Enamine Liquid Stock Similarity,Sampling,Similarity search
+samplers,eos4b8j,GDBChEMBL similarity search,Sampling,Similarity search
+samplers,eos4q1a,CReM mutate-based structure generation,Sampling,Generation
+samplers,eos4qda,FasmiFra molecule generator,Sampling,Generation
+samplers,eos55vx,CoCoGraph Formula-Preserving Generation,Sampling,Generation
+samplers,eos57bx,REINVENT 4 Mol2MolScaffold,Sampling,Generation
+samplers,eos5j3l,Ensemble-Conditioned Molecular Design,Sampling,Generation
+samplers,eos633t,Scaffold-based generation with MoLeR,Sampling,Generation
+samplers,eos694w,REINVENT 4 Mol2MolMediumSimilarity,Sampling,Generation
+samplers,eos69e6,Pharmacophore-guided molecular generation,Sampling,Generation
+samplers,eos6a1h,CoCoGraph Small-Fragment Inpainting,Sampling,Generation
+samplers,eos6ost,REINVENT 4 LibInvent,Sampling,Generation
+samplers,eos6ru3,WHALES similarity search on 600k molecules from Q-Mug,Sampling,Similarity search
+samplers,eos80al,Enamine Hit Locator Similarity,Sampling,Similarity search
+samplers,eos80sj,ANNalog Scaffold Hopping,Sampling,Generation
+samplers,eos84nf,GenMol Superstructure Generation,Sampling,Generation
+samplers,eos8698,Enamine REAL Sample Similarity,Sampling,Similarity search
+samplers,eos8fma,STONED analogue generation by SELFIES mutation,Sampling,Generation
+samplers,eos8nyg,Ersilia Reference Library Similarity,Sampling,Similarity search
+samplers,eos8vud,SQUID 3D shape generation,Sampling,Generation
+samplers,eos8zvb,PyMolGen Drug-Like Molecule Generation,Sampling,Generation
+samplers,eos92m1,TransPharmer Pharmacophore-Informed Molecule Generation,Sampling,Generation
+samplers,eos935d,MetaTrans: human drug metabolites,Sampling,Generation
+samplers,eos9b1c,Molport Library Similarity,Sampling,Similarity search
+samplers,eos9c7k,"Similarity search in ChEMBL, DrugBank and UNPD",Sampling,Similarity search
+samplers,eos9p57,CReM Growth-Based Structure Generation,Sampling,Generation
+samplers,eos9taz,MoLeR scaffold completion with fragment seeds,Sampling,Generation
+samplers,eos9ueu,Small World Enamine REAL search,Sampling,Similarity search
 annotators,eos11sm,Resemblance to a curated list of known antibiotics,Annotation,
 annotators,eos12x7,Spacial Score topological indicator of molecular complexity,Annotation,
 annotators,eos157v,Hydration free energy of small molecules in water,Annotation,

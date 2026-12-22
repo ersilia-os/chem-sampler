@@ -11,13 +11,13 @@ from chemsampler.hub.catalog import CatalogEntry, write_catalog
 from .conftest import make_image, make_project, write_profiles
 
 ENTRIES = [
-    CatalogEntry("generators", "eos9p57", "CReM Growth", "Sampling", "Generation"),
-    CatalogEntry("generators", "eos9taz", "MoLeR", "Sampling", "Generation"),
+    CatalogEntry("samplers", "eos9p57", "CReM Growth", "Sampling", "Generation"),
+    CatalogEntry("samplers", "eos9taz", "MoLeR", "Sampling", "Generation"),
     CatalogEntry(
-        "similarity", "eos8nyg", "Reference library", "Sampling", "Similarity search"
+        "samplers", "eos8nyg", "Reference library", "Sampling", "Similarity search"
     ),
     CatalogEntry(
-        "similarity", "eos2a9n", "ChEMBL search", "Sampling", "Similarity search"
+        "samplers", "eos2a9n", "ChEMBL search", "Sampling", "Similarity search"
     ),
     CatalogEntry("annotators", "eos4zfy", "MAIP", "Annotation", ""),
 ]
@@ -69,7 +69,7 @@ def test_the_local_listing_says_where_it_looked_and_what_it_found(
     assert result.exit_code == 0, result.output
     assert f"Images on this machine ({store_root / 'sif'})" in result.output
     assert _cells(result.output, "eos9p57") == {
-        "role": "generators",
+        "role": "samplers",
         "model": "eos9p57",
         "version": "v1",
         "used": "no",
@@ -98,10 +98,10 @@ def test_a_project_marks_what_it_uses_and_names_what_is_missing(project, fake_im
 def test_the_role_filter_applies_to_the_listing(store_root, fake_images):
     fake_images("eos9taz", "eos8nyg", "eos4zfy")
 
-    result = _catalog("--local", "--role", "similarity")
+    result = _catalog("--local", "--role", "samplers")
 
-    assert "eos8nyg" in result.output
-    assert "eos9taz" not in result.output and "eos4zfy" not in result.output
+    assert "eos8nyg" in result.output and "eos9taz" in result.output
+    assert "eos4zfy" not in result.output
 
 
 def test_an_empty_folder_says_how_to_fill_it(store_root):
@@ -168,7 +168,7 @@ def test_the_hub_view_counts_each_kind_and_what_is_fetched(store_root, fake_imag
     assert result.exit_code == 0, result.output
     assert "catalog built" in result.output and "ersilia 0.1.62" in result.output
     assert any(
-        line.split()[:3] == ["generators", "2", "models,"] and "1 fetched" in line
+        line.split()[:3] == ["samplers", "4", "models,"] and "2 fetched" in line
         for line in result.output.splitlines()
     )
     assert "--role" in result.output  # how to see the list
@@ -177,14 +177,17 @@ def test_the_hub_view_counts_each_kind_and_what_is_fetched(store_root, fake_imag
 def test_the_hub_view_lists_one_kind_and_marks_it(store_root, fake_images):
     fake_images("eos8nyg")
 
-    result = _catalog("--hub", "--local", "--role", "similarity")
+    result = _catalog("--hub", "--local", "--role", "samplers")
 
     lines = result.output.splitlines()
-    assert any("eos8nyg" in line and "[fetched]" in line for line in lines)
+    assert any("eos9taz" in line and "[generation]" in line for line in lines)
+    assert any(
+        "eos8nyg" in line and "[similarity search, fetched]" in line for line in lines
+    )
     assert any(
         "eos2a9n" in line and "not supported by chemsampler" in line for line in lines
     )
-    assert "2 similarity." in result.output
+    assert "4 samplers." in result.output
 
 
 def test_the_hub_view_needs_no_profile(store_root):
@@ -205,7 +208,7 @@ def test_the_hub_view_needs_a_readable_catalog(hub_catalog):
 # --- refreshing the catalog ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flags", [["--hub"], ["--role", "generators"]])
+@pytest.mark.parametrize("flags", [["--hub"], ["--role", "samplers"]])
 def test_update_does_not_combine_with_listing_options(flags):
     result = _catalog("--update", *flags)
 

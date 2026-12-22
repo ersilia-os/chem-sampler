@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from chemsampler.config.schema import check_header, parse_annotator, parse_cutoff
@@ -63,15 +65,10 @@ def test_a_range_needs_min_below_max():
         parse_cutoff("mw", "range", "450-250")
 
 
-@pytest.mark.parametrize("raw", ["", "  ", None, True])
-def test_a_cutoff_is_required(raw):
-    with pytest.raises(ValueError, match="cutoff is required"):
-        parse_cutoff("mw", "higher", raw)
-
-
-def test_an_unreadable_cutoff_is_rejected():
+@pytest.mark.parametrize("raw", ["high", True])
+def test_an_unreadable_cutoff_is_rejected(raw):
     with pytest.raises(ValueError, match="invalid cutoff"):
-        parse_cutoff("mw", "higher", "high")
+        parse_cutoff("mw", "higher", raw)
 
 
 # --- a whole annotator entry ------------------------------------------------------
@@ -122,7 +119,7 @@ def test_empty_cells_and_whitespace_count_as_missing_or_are_stripped():
         ({"priority": "secondary"}, "'secondary' is now called 'guard-rail'"),
         ({"weight": "2"}, "weight is no longer used"),
         ({"weight": ""}, "weight is no longer used"),
-        ({"cutoff": ""}, "write nan for a primary"),
+        ({"cutoff": "", "priority": "guard-rail"}, "a guard-rail needs a cutoff"),
         ({"cutoff": "nan", "priority": "guard-rail"}, "a guard-rail needs a cutoff"),
         ({"cutoff": "0.5-0.9", "direction": "range"}, "only allowed for guard-rails"),
         ({"source": "rdkit", "model": "logp"}, "unknown rdkit model"),
@@ -133,6 +130,11 @@ def test_empty_cells_and_whitespace_count_as_missing_or_are_stripped():
 def test_invalid_entries_are_explained(overrides, message):
     with pytest.raises(ValueError, match=message):
         parse_annotator(_row(**overrides), "annotators.csv row 3")
+
+
+@pytest.mark.parametrize("cutoff", ["", " ", None, "nan"])
+def test_a_primary_can_go_without_a_cutoff(cutoff):
+    assert math.isnan(parse_annotator(_row(cutoff=cutoff), "row").cutoff)
 
 
 def test_errors_say_where_they_are():
@@ -166,7 +168,7 @@ def test_spec_rejects_a_bad_range_and_an_unknown_priority():
 
 
 def test_header_must_match():
-    check_header("g.csv", ["generators"], ["generators"])
+    check_header("g.csv", ["molecules"], ["molecules"])
     check_header(
         "a.csv",
         ["source", "model", "version", "cutoff", "direction", "priority", "column"],
@@ -178,12 +180,12 @@ def test_header_must_match():
 @pytest.mark.parametrize(
     "header, message",
     [
-        (["generator_id"], "missing"),
-        (["generators", "extra"], "unknown"),
-        (["generators", "generators"], "repeated"),
+        (["molecule_id"], "missing"),
+        (["molecules", "extra"], "unknown"),
+        (["molecules", "molecules"], "repeated"),
         (None, "missing"),
     ],
 )
 def test_bad_headers_are_explained(header, message):
     with pytest.raises(ValueError, match=message):
-        check_header("generators.csv", header, ["generators"])
+        check_header("m.csv", header, ["molecules"])

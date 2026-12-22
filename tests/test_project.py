@@ -28,8 +28,8 @@ def test_init_creates_only_what_a_project_owns(tmp_path):
         "path_to_input": "input",
         "path_to_runs": "runs",
     }
-    for name in TEMPLATES:
-        assert (root / "input" / name).is_file()
+    assert sorted(p.name for p in (root / "input").iterdir()) == sorted(TEMPLATES)
+    assert sorted(TEMPLATES) == ["annotators.csv", "input.csv", "samplers.csv"]
     assert PROJECT_FILE in created and "input/" in created and "runs/" in created
 
 
@@ -44,22 +44,22 @@ def test_a_project_holds_no_model_folder(tmp_path):
 
 def test_init_is_safe_to_repeat_and_keeps_edited_inputs(tmp_path):
     create_project(tmp_path)
-    (tmp_path / "input" / "generators.csv").write_text("model,version\neos8vud,v1\n")
+    (tmp_path / "input" / "samplers.csv").write_text("model,version\neos8vud,v1\n")
 
     again = create_project(tmp_path)
 
     assert again == []
     assert (
-        tmp_path / "input" / "generators.csv"
+        tmp_path / "input" / "samplers.csv"
     ).read_text() == "model,version\neos8vud,v1\n"
 
 
 def test_init_fills_in_only_what_is_missing(tmp_path):
     create_project(tmp_path)
     (tmp_path / "runs").rmdir()
-    (tmp_path / "input" / "similarity.csv").unlink()
+    (tmp_path / "input" / "samplers.csv").unlink()
 
-    assert sorted(create_project(tmp_path)) == ["input/similarity.csv", "runs/"]
+    assert sorted(create_project(tmp_path)) == ["input/samplers.csv", "runs/"]
 
 
 def test_a_custom_layout_in_the_marker_file_is_respected(tmp_path):
@@ -110,8 +110,8 @@ def test_the_templates_are_valid_inputs_for_the_shipped_catalog(tmp_path):
 
     inputs = load_inputs(path_to_input=str(tmp_path / "input"))
 
-    assert [s.model_id for s in inputs.similarity] == ["eos1bgt"]
-    assert [g.model_id for g in inputs.generators.generators] == ["eos9p57"]
+    assert [s.model_id for s in inputs.samplers] == ["eos9p57", "eos1bgt"]
+    assert inputs.seeds == ("CC(C)CC1=CC=C(C=C1)C(C)C(=O)O",)
     assert [a.annotator_id for a in inputs.annotators] == [
         "eos9ei3",
         "mw",
@@ -175,7 +175,7 @@ def test_init_makes_the_folder_it_is_given(here, flag):
 def test_init_never_writes_into_a_project_that_exists(here, args, name):
     create_project(here / name)
     (here / name / "input" / "annotators.csv").write_text("edited\n")
-    (here / name / "input" / "generators.csv").unlink()
+    (here / name / "input" / "samplers.csv").unlink()
     before = snapshot(here)
 
     result = init(*args)
@@ -284,7 +284,7 @@ def test_a_copied_project_uses_its_own_folders(here, store_root):
 
     init("-p", "run")
     shutil.copytree(here / "run", here / "copy")
-    (here / "copy" / "input" / "smiles.csv").write_text("smiles\nCCO\n")
+    (here / "copy" / "input" / "input.csv").write_text("smiles\nCCO\n")
 
     assert load_seeds(config=str(here / "copy" / PROJECT_FILE)) == ("CCO",)
 

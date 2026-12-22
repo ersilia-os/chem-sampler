@@ -13,7 +13,7 @@ from chemsampler.config import (
 )
 from chemsampler.models.annotator import MolecularWeightAnnotator, QEDAnnotator
 from chemsampler.models.hub_annotator import HubAnnotator
-from chemsampler.models.similarity import HubSimilarity
+from chemsampler.models.sampler import HubSampler
 
 from .conftest import make_project
 
@@ -52,11 +52,10 @@ def _write_csv(path, header, rows):
 def inputs_dir(tmp_path):
     folder = tmp_path / "inputs"
     folder.mkdir()
-    _write_csv(folder / "similarity.csv", ["model", "version"], [["eos8nyg", "v1"]])
     _write_csv(
-        folder / "generators.csv",
+        folder / "samplers.csv",
         ["model", "version"],
-        [["eos9taz", "v1"], ["eos80sj", "v1"]],
+        [["eos9taz", "v1"], ["eos80sj", "v1"], ["eos8nyg", "v1"]],
     )
     _write_csv(folder / "annotators.csv", ANNOTATOR_HEADER, ANNOTATOR_ROWS)
     return folder
@@ -66,15 +65,22 @@ def _load(inputs_dir, **kwargs):
     return load_inputs(path_to_input=str(inputs_dir), **kwargs)
 
 
+def _samplers(inputs):
+    return [s.model_id for s in inputs.samplers]
+
+
 # --- the three CSVs -----------------------------------------------------------------
 
 
 def test_loads_the_three_inputs_from_csvs(inputs_dir):
+    (inputs_dir / "input.csv").write_text("smiles\nCCO\nCCN\n")
+
     inputs = _load(inputs_dir)
 
-    assert all(isinstance(s, HubSimilarity) for s in inputs.similarity)
-    assert inputs.similarity[0].model_id == "eos8nyg"
-    assert [g.model_id for g in inputs.generators.generators] == ["eos9taz", "eos80sj"]
+    assert inputs.seeds == ("CCO", "CCN")
+    assert all(isinstance(s, HubSampler) for s in inputs.samplers)
+    # generators and similarity models in one list, in the file's order
+    assert _samplers(inputs) == ["eos9taz", "eos80sj", "eos8nyg"]
     specs = {s.annotator_id: s for s in inputs.annotators}
     assert list(specs) == ["eos4zfy", "mw", "qed"]
     assert isinstance(specs["eos4zfy"].annotator, HubAnnotator)
@@ -90,43 +96,36 @@ def test_every_hub_model_is_checked_but_in_house_annotators_are_not(inputs_dir, 
 
     assert hub == [
         {
-            "generators": ["eos9taz", "eos80sj"],
-            "similarity": ["eos8nyg"],
+            "samplers": ["eos9taz", "eos80sj", "eos8nyg"],
             "annotators": ["eos4zfy"],
         }
     ]
 
 
-def test_annotators_are_required_and_the_error_says_where(inputs_dir):
-    (inputs_dir / "annotators.csv").unlink()
+@pytest.mark.parametrize("name", ["samplers", "annotators"])
+def test_both_lists_are_required_and_the_error_says_where(inputs_dir, name):
+    (inputs_dir / f"{name}.csv").unlink()
 
     with pytest.raises(ValueError) as error:
         _load(inputs_dir)
 
     # the folder is known (a project's input/ always is): name the file to write
-    expected = f"annotators is required: write {inputs_dir / 'annotators.csv'}"
+    expected = f"{name} is required: write {inputs_dir / f'{name}.csv'}"
     assert str(error.value) == expected
 
 
-def test_similarity_and_generators_are_each_optional(inputs_dir, hub):
-    (inputs_dir / "similarity.csv").unlink()
-    without_similarity = _load(inputs_dir)
-    (inputs_dir / "similarity.csv").write_text("model,version\neos8nyg,v1\n")
-    (inputs_dir / "generators.csv").unlink()
-    without_generators = _load(inputs_dir)
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("generators.csv", "samplers.csv"),
+        ("similarity.csv", "samplers.csv"),
+        ("smiles.csv", "input.csv"),
+    ],
+)
+def test_a_file_of_an_earlier_version_is_refused_not_ignored(inputs_dir, old, new):
+    (inputs_dir / old).write_text("")
 
-    assert without_similarity.similarity == []
-    assert without_similarity.generators is not None
-    assert without_generators.generators is None
-    assert without_generators.similarity[0].model_id == "eos8nyg"
-    assert hub[0]["similarity"] == [] and hub[1]["generators"] == []
-
-
-def test_at_least_one_of_similarity_and_generators_is_needed(inputs_dir):
-    (inputs_dir / "similarity.csv").unlink()
-    (inputs_dir / "generators.csv").unlink()
-
-    with pytest.raises(ValueError, match="at least one of similarity and generators"):
+    with pytest.raises(ValueError, match=f"{old} is now {new}"):
         _load(inputs_dir)
 
 
@@ -150,14 +149,13 @@ def test_a_project_marker_given_as_the_config_gets_the_project_folders(
         ["source", "model", "version", "cutoff"] + ["direction", "priority"],
         [["rdkit", "qed", "", "0", "higher", "primary"]],
     )
-    (root / "input" / "similarity.csv").unlink()
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)  # as with `-p`: the cwd is not in the project
 
     inputs = load_inputs(config=str(root / "chemsampler.json"))
 
-    assert [g.model_id for g in inputs.generators.generators] == ["eos9taz"]
+    assert _samplers(inputs) == ["eos9taz", "eos8nyg"]
     assert inputs.runs_dir == str(root.resolve() / "runs")
 
 
@@ -168,10 +166,10 @@ def test_a_flag_overrides_the_config_and_the_folder(inputs_dir, tmp_path):
     other = tmp_path / "other.csv"
     _write_csv(other, ["model", "version"], [["eos8vud", "v1"]])
 
-    inputs = _load(inputs_dir, generators=str(other))
+    inputs = _load(inputs_dir, samplers=str(other))
 
-    assert [g.model_id for g in inputs.generators.generators] == ["eos8vud"]
-    assert inputs.similarity[0].model_id == "eos8nyg"  # the other inputs are unaffected
+    assert _samplers(inputs) == ["eos8vud"]
+    assert len(inputs.annotators) == 3  # the other inputs are unaffected
 
 
 def test_a_flag_overrides_an_inline_config_value(tmp_path):
@@ -186,10 +184,10 @@ def test_a_flag_overrides_an_inline_config_value(tmp_path):
 
 def test_a_flag_file_needs_the_right_header(inputs_dir, tmp_path):
     other = tmp_path / "other.csv"
-    _write_csv(other, ["generator_id"], [["eos8vud"]])
+    _write_csv(other, ["sampler_id"], [["eos8vud"]])
 
     with pytest.raises(ValueError, match="bad header"):
-        _load(inputs_dir, generators=str(other))
+        _load(inputs_dir, samplers=str(other))
 
 
 def test_inputs_are_found_in_the_working_directory(inputs_dir, monkeypatch):
@@ -197,7 +195,7 @@ def test_inputs_are_found_in_the_working_directory(inputs_dir, monkeypatch):
 
     inputs = load_inputs()
 
-    assert inputs.similarity[0].model_id == "eos8nyg"
+    assert _samplers(inputs) == ["eos9taz", "eos80sj", "eos8nyg"]
     assert [s.annotator_id for s in inputs.annotators] == ["eos4zfy", "mw", "qed"]
 
 
@@ -206,14 +204,14 @@ def test_a_named_folder_never_falls_back_to_the_working_directory(
 ):
     folder = tmp_path / "folder"
     folder.mkdir()
-    (inputs_dir / "similarity.csv").rename(tmp_path / "similarity.csv")
-    (inputs_dir / "generators.csv").rename(folder / "generators.csv")
+    (inputs_dir / "samplers.csv").rename(folder / "samplers.csv")
     (inputs_dir / "annotators.csv").rename(folder / "annotators.csv")
-    monkeypatch.chdir(tmp_path)  # holds a similarity.csv that must be ignored
+    (tmp_path / "input.csv").write_text("smiles\nCCO\n")
+    monkeypatch.chdir(tmp_path)  # holds an input.csv that must be ignored
 
     inputs = _load(folder)
 
-    assert inputs.similarity == []
+    assert inputs.seeds == ()
 
 
 def test_path_to_input_must_be_a_folder(tmp_path):
@@ -222,17 +220,9 @@ def test_path_to_input_must_be_a_folder(tmp_path):
 
 
 def test_csv_headers_must_be_model_and_version(inputs_dir):
-    _write_csv(inputs_dir / "generators.csv", ["generator_id"], [["eos9taz"]])
+    _write_csv(inputs_dir / "samplers.csv", ["sampler_id"], [["eos9taz"]])
 
     with pytest.raises(ValueError, match="bad header"):
-        _load(inputs_dir)
-
-
-@pytest.mark.parametrize("name", ["generators", "similarity"])
-def test_an_old_one_column_list_is_refused_with_the_new_header(inputs_dir, name):
-    _write_csv(inputs_dir / f"{name}.csv", [name], [["eos9taz"]])
-
-    with pytest.raises(ValueError, match="the header is now model,version"):
         _load(inputs_dir)
 
 
@@ -244,20 +234,18 @@ def test_an_old_annotators_csv_without_versions_is_refused(inputs_dir):
         [["rdkit", "mw", "0", "higher", "primary", ""]],
     )
 
-    with pytest.raises(ValueError, match="the header now needs a version column"):
+    with pytest.raises(ValueError, match="the header needs a version column"):
         _load(inputs_dir)
 
 
 def test_a_hub_model_without_a_version_is_refused_with_where_to_find_one(inputs_dir):
     _write_csv(
-        inputs_dir / "generators.csv",
+        inputs_dir / "samplers.csv",
         ["model", "version"],
         [["eos9taz", "v1"], ["eos80sj", " "]],
     )
 
-    with pytest.raises(
-        ValueError, match=r"generators.csv row 2: eos80sj has no version"
-    ):
+    with pytest.raises(ValueError, match=r"samplers.csv row 2: eos80sj has no version"):
         _load(inputs_dir)
     with pytest.raises(ValueError, match=r"give its major version, e.g. v1"):
         _load(inputs_dir)
@@ -266,12 +254,12 @@ def test_a_hub_model_without_a_version_is_refused_with_where_to_find_one(inputs_
 @pytest.mark.parametrize("version", ["v1.1.0", "live", "1", "v0"])
 def test_a_version_must_be_a_major_one(inputs_dir, version):
     _write_csv(
-        inputs_dir / "generators.csv", ["model", "version"], [["eos9taz", version]]
+        inputs_dir / "samplers.csv", ["model", "version"], [["eos9taz", version]]
     )
 
     with pytest.raises(
         ValueError,
-        match=rf"generators.csv row 1: eos9taz version '{version}': give its major "
+        match=rf"samplers.csv row 1: eos9taz version '{version}': give its major "
         "version, e.g. v1",
     ):
         _load(inputs_dir)
@@ -292,37 +280,28 @@ def test_an_annotator_s_version_rules_depend_on_its_source(inputs_dir):
         _load(inputs_dir)
 
 
-def test_one_model_with_two_versions_is_refused(inputs_dir):
-    rows = [["ersilia", "eos9taz", "v2", "0.5", "higher", "primary", ""]]
-    _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
-
-    with pytest.raises(
-        ValueError,
-        match=r"eos9taz is listed with two versions: v1 \(generators\) and "
-        r"v2 \(annotators\)",
-    ):
-        _load(inputs_dir)
-
-
 def test_versions_are_recorded_with_each_model(inputs_dir):
     described = _load(inputs_dir).describe()
 
-    assert described["similarity"] == [{"model": "eos8nyg", "version": "v1"}]
-    assert described["generators"][1] == {"model": "eos80sj", "version": "v1"}
+    assert described["samplers"] == [
+        {"model": "eos9taz", "version": "v1"},
+        {"model": "eos80sj", "version": "v1"},
+        {"model": "eos8nyg", "version": "v1"},
+    ]
     by_model = {a["model"]: a["version"] for a in described["annotators"]}
     assert by_model == {"eos4zfy": "v1", "mw": None, "qed": None}
 
 
 def test_blank_rows_are_skipped_and_repeats_rejected(inputs_dir):
     _write_csv(
-        inputs_dir / "generators.csv",
+        inputs_dir / "samplers.csv",
         ["model", "version"],
         [["eos9taz", "v1"], ["", ""], [" ", " "]],
     )
-    assert [g.model_id for g in _load(inputs_dir).generators.generators] == ["eos9taz"]
+    assert _samplers(_load(inputs_dir)) == ["eos9taz"]
 
     _write_csv(
-        inputs_dir / "generators.csv",
+        inputs_dir / "samplers.csv",
         ["model", "version"],
         [["eos9taz", "v1"], ["eos9taz", "v1"]],
     )
@@ -331,22 +310,10 @@ def test_blank_rows_are_skipped_and_repeats_rejected(inputs_dir):
 
 
 def test_an_empty_list_is_rejected(inputs_dir):
-    _write_csv(inputs_dir / "generators.csv", ["model", "version"], [])
+    _write_csv(inputs_dir / "samplers.csv", ["model", "version"], [])
 
     with pytest.raises(ValueError, match="at least one model"):
         _load(inputs_dir)
-
-
-def test_several_similarity_models_are_all_loaded(inputs_dir):
-    _write_csv(
-        inputs_dir / "similarity.csv",
-        ["model", "version"],
-        [["eos8nyg", "v1"], ["eos1bgt", "v1"]],
-    )
-
-    inputs = _load(inputs_dir)
-
-    assert [s.model_id for s in inputs.similarity] == ["eos8nyg", "eos1bgt"]
 
 
 def test_annotator_errors_say_the_file_and_row(inputs_dir):
@@ -383,8 +350,9 @@ def test_a_weight_column_is_refused(inputs_dir):
         _load(inputs_dir)
 
 
-def test_a_primary_without_a_cutoff_is_recorded_as_null(inputs_dir):
-    rows = [["ersilia", "eos4zfy", "v1", "nan", "lower", "primary", ""]]
+@pytest.mark.parametrize("cutoff", ["", "nan"])
+def test_a_primary_without_a_cutoff_is_recorded_as_null(inputs_dir, cutoff):
+    rows = [["ersilia", "eos4zfy", "v1", cutoff, "lower", "primary", ""]]
     _write_csv(inputs_dir / "annotators.csv", ANNOTATOR_HEADER, rows)
 
     inputs = _load(inputs_dir)
@@ -414,8 +382,7 @@ def test_column_reaches_the_hub_annotator(inputs_dir):
 # --- the config file ----------------------------------------------------------------
 
 INLINE = {
-    "similarity": [{"model": "eos8nyg", "version": "v1"}],
-    "generators": [{"model": "eos9taz", "version": "v1"}],
+    "samplers": [{"model": "eos9taz", "version": "v1"}],
     "annotators": [
         {
             "source": "ersilia",
@@ -446,7 +413,7 @@ def test_everything_can_be_given_inline_in_the_config(tmp_path):
 
     inputs = load_inputs(config=path)
 
-    assert inputs.similarity[0].model_id == "eos8nyg"
+    assert _samplers(inputs) == ["eos9taz"]
     assert [s.annotator_id for s in inputs.annotators] == ["eos4zfy", "mw"]
     assert inputs.annotators[1].cutoff == (250.0, 450.0)
 
@@ -458,21 +425,20 @@ def test_config_paths_are_relative_to_the_config_file_not_the_cwd(
     config_dir.mkdir()
     (config_dir / "models").mkdir()
     _write_csv(
-        config_dir / "models" / "generators.csv",
+        config_dir / "models" / "samplers.csv",
         ["model", "version"],
         [["eos9taz", "v1"]],
     )
     path = _write_config(
         config_dir / "config.json",
         path_to_input="models",
-        similarity=INLINE["similarity"],
         annotators=INLINE["annotators"],
     )
     monkeypatch.chdir(tmp_path)
 
     inputs = load_inputs(config=path)
 
-    assert [g.model_id for g in inputs.generators.generators] == ["eos9taz"]
+    assert _samplers(inputs) == ["eos9taz"]
 
 
 def test_flags_override_the_config_paths(tmp_path, inputs_dir):
@@ -480,17 +446,17 @@ def test_flags_override_the_config_paths(tmp_path, inputs_dir):
 
     inputs = load_inputs(config=path, path_to_input=str(inputs_dir))
 
-    assert inputs.similarity[0].model_id == "eos8nyg"
+    assert _samplers(inputs) == ["eos9taz", "eos80sj", "eos8nyg"]
 
 
 def test_an_input_in_both_the_config_and_a_csv_is_rejected(tmp_path, inputs_dir):
     path = _write_config(
         tmp_path / "config.json",
         path_to_input=str(inputs_dir),
-        generators=INLINE["generators"],
+        samplers=INLINE["samplers"],
     )
 
-    with pytest.raises(ValueError, match="generators is given twice"):
+    with pytest.raises(ValueError, match="samplers is given twice"):
         load_inputs(config=path)
 
 
@@ -499,9 +465,9 @@ def test_an_input_in_both_the_config_and_a_csv_is_rejected(tmp_path, inputs_dir)
     [
         ({"colour": 1}, "unknown key"),
         ({"path_to_input": 3}, "must be a path"),
-        ({"generators": "eos9taz"}, "list of objects with 'model' and 'version'"),
-        ({"generators": ["eos9taz"]}, "list of objects with 'model' and 'version'"),
-        ({"generators": [{"model": "eos9taz"}]}, "eos9taz has no version"),
+        ({"samplers": "eos9taz"}, "list of objects with 'model' and 'version'"),
+        ({"samplers": ["eos9taz"]}, "list of objects with 'model' and 'version'"),
+        ({"samplers": [{"model": "eos9taz"}]}, "eos9taz has no version"),
         ({"annotators": ["mw"]}, "list of objects"),
     ],
 )
@@ -538,7 +504,7 @@ def test_inline_annotator_errors_say_which_entry(tmp_path):
 
 
 def test_a_malformed_input_never_reaches_the_hub(inputs_dir, hub):
-    _write_csv(inputs_dir / "generators.csv", ["generator_id"], [["eos9taz"]])
+    _write_csv(inputs_dir / "samplers.csv", ["sampler_id"], [["eos9taz"]])
 
     with pytest.raises(ValueError):
         _load(inputs_dir)
@@ -560,13 +526,12 @@ def test_a_hub_rejection_is_raised_as_is(inputs_dir, monkeypatch):
 
 
 def test_load_annotators_reads_nothing_else(inputs_dir, hub):
-    (inputs_dir / "similarity.csv").unlink()
-    (inputs_dir / "generators.csv").unlink()
+    (inputs_dir / "samplers.csv").unlink()
 
     specs = load_annotators(path_to_input=str(inputs_dir))
 
     assert [s.annotator_id for s in specs] == ["eos4zfy", "mw", "qed"]
-    assert hub == [{"generators": [], "similarity": [], "annotators": ["eos4zfy"]}]
+    assert hub == [{"samplers": [], "annotators": ["eos4zfy"]}]
 
 
 def test_in_house_annotators_need_nothing_fetched(inputs_dir, store_root):
@@ -607,7 +572,7 @@ def test_inside_a_project_its_marker_file_is_the_config(
 
     inputs = load_inputs()
 
-    assert inputs.similarity[0].model_id == "eos8nyg"
+    assert _samplers(inputs) == ["eos9taz", "eos8nyg"]
     assert inputs.runs_dir == str((tmp_path / "proj" / "runs").resolve())
 
 
@@ -647,20 +612,20 @@ def test_an_explicit_config_ignores_the_project(tmp_path, store_root, monkeypatc
 # --- what fetch needs ---------------------------------------------------------------
 
 
-def test_plan_fetch_lists_each_hub_model_once_at_its_version(
+def test_plan_fetch_lists_each_hub_model_at_its_version(
     tmp_path, store_root, monkeypatch, hub
 ):
     make_project(tmp_path / "proj")
     monkeypatch.chdir(tmp_path / "proj")
     _write_csv(
-        tmp_path / "proj" / "input" / "generators.csv",
+        tmp_path / "proj" / "input" / "samplers.csv",
         ["model", "version"],
         [["eos9taz", "v5"], ["eos8nyg", "v1"]],
     )
 
     plan = plan_fetch()
 
-    assert plan.model_ids == ("eos9taz", "eos8nyg", "eos4zfy")  # eos8nyg only once
+    assert plan.model_ids == ("eos9taz", "eos8nyg", "eos4zfy")
     assert plan.versions == {"eos9taz": "v5", "eos8nyg": "v1", "eos4zfy": "v1"}
     assert hub[0]["annotators"] == ["eos4zfy"]
     assert not store_root.exists()  # nothing made yet
@@ -682,7 +647,7 @@ def test_rdkit_annotators_need_no_environment(inputs_dir):
 
 
 def test_live_is_refused_inline_too(tmp_path):
-    inline = {**INLINE, "generators": [{"model": "eos9taz", "version": "live"}]}
+    inline = {**INLINE, "samplers": [{"model": "eos9taz", "version": "live"}]}
     path = _write_config(tmp_path / "config.json", **inline)
 
     with pytest.raises(ValueError, match=r"eos9taz version 'live': give its major"):
