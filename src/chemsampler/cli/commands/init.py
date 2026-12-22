@@ -21,7 +21,9 @@ def _folder_to_enter(root: Path) -> str:
 
 
 @chemsampler_cli.command(
-    "init", short_help="Create a project for one analysis (inputs and results)."
+    "init",
+    short_help="Create a project to start an analysis, with its compounds, samplers "
+    "and annotators.",
 )
 @click.argument("name", required=False, type=click.Path())
 @click.option("-p", "--path", type=click.Path(), help="The same as NAME.")

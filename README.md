@@ -190,8 +190,8 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 
 | Command | Description |
 |---|---|
-| `chemsampler init` | Create a project for one analysis's inputs and results (`--from`: with another project's inputs). |
-| `chemsampler config` | Show this machine's settings (`config.json`: cluster profiles, local images); `--check` checks a cluster over ssh (`--job`: with a short job too; `--local`: this machine instead), `--new` writes a first one to edit. |
+| `chemsampler init` | Create a project to start an analysis, with its compounds, samplers and annotators (`--from`: copied from another project). |
+| `chemsampler config` | Show, create or check the settings for running models, on this machine or on a cluster (HPC): `--check` checks a cluster over ssh (`--job`: with a short job too; `--local`: this machine instead), `--new` writes a first one to edit. |
 | `chemsampler fetch` | Download the models' SIF images, on the cluster by default or `--local` (asks first). |
 | `chemsampler run` | Look for better molecules than the seeds, round by round. |
 | `chemsampler resume` | Continue a stopped run from the rounds it finished. |

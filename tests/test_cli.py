@@ -1461,7 +1461,7 @@ def test_every_command_is_described_in_full_in_the_help():
     for name, command in cli.commands.items():
         assert command.short_help, f"{name} has no short description"
         # click cuts a description with "..." when it is too long for the line
-        assert command.short_help in result.output, name
+        assert command.short_help in " ".join(result.output.split()), name
     # the usage line ends in `[ARGS]...` by design: look only at the command list
     command_list = result.output.split("Commands:")[1].split("Typical use:")[0]
     assert "..." not in command_list

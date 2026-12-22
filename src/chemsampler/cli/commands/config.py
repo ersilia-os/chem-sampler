@@ -12,7 +12,9 @@ _PLACEHOLDER = "/path/to/.chemsampler"
 
 
 @chemsampler_cli.command(
-    "config", short_help="Show this machine's settings (config.json); check a cluster."
+    "config",
+    short_help="Show, create or check the settings for running models, on this machine "
+    "or on a cluster (HPC).",
 )
 @click.option(
     "--new",
