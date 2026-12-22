@@ -3,13 +3,13 @@ import click
 #: The order a user needs the commands in, rather than alphabetical.
 _COMMAND_ORDER = (
     "init",
+    "config",
     "fetch",
     "run",
     "resume",
     "annotate",
     "catalog",
     "remove",
-    "config",
     "suggest",
 )
 

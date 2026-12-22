@@ -191,13 +191,13 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 | Command | Description |
 |---|---|
 | `chemsampler init` | Create a project for one analysis's inputs and results (`--from`: with another project's inputs). |
+| `chemsampler config` | Show this machine's settings (`config.json`: cluster profiles, local images); `--check` checks a cluster over ssh (`--job`: with a short job too; `--local`: this machine instead), `--new` writes a first one to edit. |
 | `chemsampler fetch` | Download the models' SIF images, on the cluster by default or `--local` (asks first). |
 | `chemsampler run` | Look for better molecules than the seeds, round by round. |
 | `chemsampler resume` | Continue a stopped run from the rounds it finished. |
 | `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation; models run on this machine. |
 | `chemsampler catalog` | List the fetched images (on the cluster, or `--local`), marking those the project uses and naming those it lacks; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
 | `chemsampler remove` | Delete fetched images (on the cluster, or `--local`): `remove ID[@v1] ...`, or `--unused` for all the project does not name at its version. Asks first; never edits `input/*.csv`. |
-| `chemsampler config` | Show this machine's settings (`config.json`: cluster profiles, local images); `--check` checks a cluster over ssh (`--job`: with a short job too; `--local`: this machine instead), `--new` writes a first one to edit. |
 
 ```bash
 chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and fetch them
