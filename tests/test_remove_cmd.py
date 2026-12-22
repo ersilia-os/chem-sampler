@@ -36,7 +36,7 @@ def test_named_images_are_removed_with_their_records(project, store_root, fake_i
     result = _remove("--local", "-f", "eos9p57")
 
     assert result.exit_code == 0, result.output
-    assert "Removed 1 image(s): eos9p57_v1.sif" in result.output
+    assert "Removed 1 image(s), 0.00 GB: eos9p57_v1.sif" in result.output
     assert _left(store_root / "sif") == ["eos9taz_v1.sif", "eos9taz_v1.sif.json"]
 
 

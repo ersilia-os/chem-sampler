@@ -17,7 +17,8 @@ _ROLES = ["samplers", "annotators"]
 
 @chemsampler_cli.command(
     "catalog",
-    short_help="List the fetched images, or the Hub's models; refresh the catalog.",
+    short_help="List the models you have downloaded, or search those the Hub offers "
+    "(--hub).",
 )
 @project_option
 @image_options
@@ -25,7 +26,7 @@ _ROLES = ["samplers", "annotators"]
     "--hub",
     is_flag=True,
     default=False,
-    help="List what the Ersilia Model Hub offers instead.",
+    help="The models the Ersilia Model Hub offers instead.",
 )
 @click.option(
     "--role",
@@ -37,8 +38,9 @@ _ROLES = ["samplers", "annotators"]
     "--update",
     is_flag=True,
     default=False,
-    help="Rebuild the bundled catalog from the Hub (needs a network).",
+    help="(Developers) rebuild the package's list of Hub models (needs a network).",
 )
+@click.argument("words", nargs=-1)
 def catalog_cmd(
     path: str | None,
     hpc: str | None,
@@ -46,14 +48,18 @@ def catalog_cmd(
     hub: bool,
     role: str | None,
     update: bool,
+    words: tuple[str, ...],
 ) -> None:
     """
-    List the images fetched on the cluster (or --local, here), marking those
-    this project uses; or the Hub's models (--hub); or refresh the catalog.
+    List the models you have downloaded, on the cluster (or --local, here), marking
+    those this project uses; or search those the Hub offers (--hub). WORDS keep only
+    the models with all of them in their id or title: `catalog --hub malaria`.
     """
     if update:
-        if hub or role:
-            click.secho("--update cannot be combined with --hub or --role.", fg="red")
+        if hub or role or words:
+            click.secho(
+                "--update cannot be combined with --hub, --role or words.", fg="red"
+            )
             sys.exit(2)
         _update()
         return
@@ -77,10 +83,12 @@ def catalog_cmd(
         sys.exit(1)
 
     if hub:
-        _show_hub({r.get("model") for r in fetched.values()}, role)
+        _show_hub(
+            {(r.get("model"), r.get("version")) for r in fetched.values()}, role, words
+        )
     else:
         click.echo(f"Images on {where_images(hpc, images)}")
-        _show_images(fetched, role, config, hpc)
+        _show_images(fetched, role, words, config, hpc)
 
 
 def _read_catalog():
@@ -94,7 +102,7 @@ def _read_catalog():
         return None
 
 
-def _show_images(fetched: dict, role, config, hpc) -> None:
+def _show_images(fetched: dict, role, words, config, hpc) -> None:
     from ...config import plan_fetch
 
     wanted = {}  # model id -> the version this project's inputs ask for
@@ -115,6 +123,8 @@ def _show_images(fetched: dict, role, config, hpc) -> None:
         kind = entry.role if entry else "-"
         if role is not None and kind != role:
             continue
+        if not (entry.matches(words) if entry else set(words) <= {model_id}):
+            continue
         used = "yes" if wanted.get(model_id) == version else "no"
         size = record.get("size")
         rows.append(
@@ -130,12 +140,16 @@ def _show_images(fetched: dict, role, config, hpc) -> None:
             )
         )
     have = {(r[1], r[2]) for r in rows}
-    missing = [
-        f"{m} {v}"
-        for m, v in wanted.items()
-        if (m, v) not in have
-        and (role is None or (known.get(m) and known[m].role == role))
-    ]
+    missing = (
+        []
+        if words
+        else [
+            f"{m} {v}"
+            for m, v in wanted.items()
+            if (m, v) not in have
+            and (role is None or (known.get(m) and known[m].role == role))
+        ]
+    )
 
     if rows:
         rows.sort(key=lambda r: (_ROLES.index(r[0]) if r[0] in _ROLES else 9, r[1]))
@@ -148,6 +162,11 @@ def _show_images(fetched: dict, role, config, hpc) -> None:
             r.get("size", 0) for r in fetched.values() if isinstance(r.get("size"), int)
         )
         click.echo(f"{len(rows)} image(s); {total / 1e9:.1f} GB in the folder.")
+    elif fetched and words:
+        click.echo(
+            f"None of the {len(fetched)} image(s) here matches; "
+            f"`chemsampler catalog --hub {' '.join(words)}` looks in the Hub."
+        )
     else:
         click.echo(
             "No images here yet. Run `chemsampler fetch` in a project, or `chemsampler "
@@ -162,47 +181,70 @@ def _show_images(fetched: dict, role, config, hpc) -> None:
         )
 
 
-def _show_hub(fetched: set, role) -> None:
+def _show_hub(fetched: set, role, words) -> None:
     from ...hub.catalog import ROLES
 
     catalog = _read_catalog()
     if catalog is None:
         sys.exit(1)
-    entries = sorted(
-        (e for e in catalog.entries if role is None or e.role == role),
+    found = sorted(
+        (e for e in catalog.entries if role in (None, e.role) and e.matches(words)),
         key=lambda e: (ROLES.index(e.role), e.identifier),
     )
+    entries = [e for e in found if e.usable]
     click.echo(
         f"The Ersilia Model Hub, as of the catalog built {catalog.built} "
         f"(ersilia {catalog.ersilia_version})"
     )
-    if role is None:
+    if role is None and not words:
         for each in ROLES:
-            present = sum(
-                1 for e in entries if e.role == each and e.identifier in fetched
-            )
-            click.echo(
-                f"  {each:<11} {catalog.count(each):>4} models, {present} fetched"
-            )
-        click.echo("List one kind with --role samplers|annotators.")
+            mine = [e for e in entries if e.role == each]
+            present = sum((e.identifier, e.version) in fetched for e in mine)
+            click.echo(f"  {each:<11} {len(mine):>4} models, {present} fetched")
+        _say_left_out(found)
+        click.echo(
+            "Search them (`chemsampler catalog --hub malaria`), or list one kind with "
+            "--role samplers|annotators."
+        )
         return
 
-    width = max((len(e.identifier) for e in entries), default=5)
-    for e in entries:
-        notes = [e.subtask.lower()] if e.subtask else []
-        if e.identifier in fetched:
-            notes.append("fetched")
-        if not e.supported:
-            notes.append("not supported by chemsampler")
-        suffix = f"  [{', '.join(notes)}]" if notes else ""
-        click.echo(f"  {e.identifier:<{width}}  {e.title}{suffix}")
-    click.echo(f"{len(entries)} {role}.")
+    rows = [
+        (
+            e.role,
+            f"{e.identifier}@{e.version}",
+            f"{e.size / 1e9:.2f} GB",
+            "yes" if (e.identifier, e.version) in fetched else "no",
+            e.title + (f"  [{e.subtask.lower()}]" if e.subtask else ""),
+        )
+        for e in entries
+    ]
+    if rows:
+        header = ("role", "model", "size", "fetched", "")
+        widths = [max(len(r[i]) for r in [header, *rows]) for i in range(4)]
+        for line in [header, *rows]:
+            cells = [f"{cell:<{widths[i]}}" for i, cell in enumerate(line[:4])]
+            click.echo(f"  {'  '.join(cells)}  {line[4]}".rstrip())
+    click.echo(f"{len(rows)} model(s).")
+    _say_left_out(found)
+
+
+def _say_left_out(found) -> None:
+    """How many of the Hub's models are not listed, and why."""
+    unsupported = sum(not e.supported for e in found)
+    imageless = sum(e.supported and not e.version for e in found)
+    reasons = []
+    if unsupported:
+        reasons.append(f"{unsupported} that chemsampler cannot run")
+    if imageless:
+        reasons.append(f"{imageless} with no image to download")
+    if reasons:
+        click.secho(f"Left out: {', '.join(reasons)}.", dim=True)
 
 
 def _update() -> None:
     from ...hub import catalog
 
-    click.echo("Querying the Ersilia Model Hub (about 20 s)...")
+    click.echo("Querying the Ersilia Model Hub (about 30 s)...")
     try:
         result = catalog.update_catalog()
     except RuntimeError as e:
@@ -240,4 +282,6 @@ def _update() -> None:
                 if models:
                     listed = ", ".join(f"{e.identifier} ({e.title})" for e in models)
                     click.echo(f"  {label} {each}: {listed}")
+        if result.diff.empty:
+            click.echo("  the same models; titles or images changed")
     click.echo(f"Commit {catalog.CATALOG_PATH} to share it.")

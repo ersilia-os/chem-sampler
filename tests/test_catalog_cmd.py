@@ -11,15 +11,18 @@ from chemsampler.hub.catalog import CatalogEntry, write_catalog
 from .conftest import make_image, make_project, write_profiles
 
 ENTRIES = [
-    CatalogEntry("samplers", "eos9p57", "CReM Growth", "Sampling", "Generation"),
-    CatalogEntry("samplers", "eos9taz", "MoLeR", "Sampling", "Generation"),
-    CatalogEntry(
-        "samplers", "eos8nyg", "Reference library", "Sampling", "Similarity search"
-    ),
-    CatalogEntry(
-        "samplers", "eos2a9n", "ChEMBL search", "Sampling", "Similarity search"
-    ),
-    CatalogEntry("annotators", "eos4zfy", "MAIP", "Annotation", ""),
+    CatalogEntry(*entry)
+    for entry in (
+        ("samplers", "eos9p57", "CReM Growth", "Sampling", "Generation", "v1", 10**9),
+        ("samplers", "eos9taz", "MoLeR", "Sampling", "Generation", "v1", 10**9),
+        ("samplers", "eos8nyg", "Reference library", "Sampling")
+        + ("Similarity search", "v1", 10**9),
+        # chemsampler does not support this one, and the last has no image
+        ("samplers", "eos2a9n", "ChEMBL search", "Sampling")
+        + ("Similarity search", "v1", 10**9),
+        ("annotators", "eos4zfy", "MAIP malaria", "Annotation", "", "v3", 12 * 10**7),
+        ("annotators", "eos1aaa", "No image malaria", "Annotation", "", "", 0),
+    )
 ]
 
 HEADER = ["role", "model", "version", "used", "release", "size", "fetched", "title"]
@@ -168,10 +171,11 @@ def test_the_hub_view_counts_each_kind_and_what_is_fetched(store_root, fake_imag
     assert result.exit_code == 0, result.output
     assert "catalog built" in result.output and "ersilia 0.1.62" in result.output
     assert any(
-        line.split()[:3] == ["samplers", "4", "models,"] and "2 fetched" in line
+        line.split()[:3] == ["samplers", "3", "models,"] and "2 fetched" in line
         for line in result.output.splitlines()
     )
-    assert "--role" in result.output  # how to see the list
+    assert "Left out: 1 that chemsampler cannot run, 1 with no image" in result.output
+    assert "--role" in result.output and "--hub malaria" in result.output
 
 
 def test_the_hub_view_lists_one_kind_and_marks_it(store_root, fake_images):
@@ -179,15 +183,36 @@ def test_the_hub_view_lists_one_kind_and_marks_it(store_root, fake_images):
 
     result = _catalog("--hub", "--local", "--role", "samplers")
 
-    lines = result.output.splitlines()
-    assert any("eos9taz" in line and "[generation]" in line for line in lines)
-    assert any(
-        "eos8nyg" in line and "[similarity search, fetched]" in line for line in lines
-    )
-    assert any(
-        "eos2a9n" in line and "not supported by chemsampler" in line for line in lines
-    )
-    assert "4 samplers." in result.output
+    rows = [re.split(r"\s{2,}", x.strip()) for x in result.output.splitlines()]
+    assert ["samplers", "eos9taz@v1", "1.00 GB", "no", "MoLeR", "[generation]"] in rows
+    assert ["samplers", "eos8nyg@v1", "1.00 GB", "yes", "Reference library"] + [
+        "[similarity search]"
+    ] in rows
+    assert "eos2a9n" not in result.output and "3 model(s)." in result.output
+
+
+def test_the_hub_view_can_be_searched(store_root, fake_images):
+    fake_images("eos4zfy")  # v1: not the version the Hub has now
+
+    found = _catalog("--hub", "--local", "MALARIA")
+    both = _catalog("--hub", "--local", "crem", "growth")
+    none = _catalog("--hub", "--local", "crem", "malaria")
+
+    row = ["annotators", "eos4zfy@v3", "0.12 GB", "no", "MAIP malaria"]
+    assert row in [re.split(r"\s{2,}", x.strip()) for x in found.output.splitlines()]
+    assert "1 model(s)." in found.output and "1 with no image" in found.output
+    assert "eos9p57@v1" in both.output and "1 model(s)." in both.output
+    assert none.exit_code == 0 and "0 model(s)." in none.output
+
+
+def test_the_fetched_images_can_be_searched(store_root, fake_images):
+    fake_images("eos9taz", "eos4zfy")
+
+    found, none = _catalog("--local", "malaria"), _catalog("--local", "tuberculosis")
+
+    assert "eos4zfy" in found.output and "eos9taz" not in found.output
+    assert "None of the 2 image(s) here matches" in none.output
+    assert "`chemsampler catalog --hub tuberculosis`" in none.output
 
 
 def test_the_hub_view_needs_no_profile(store_root):
@@ -208,7 +233,7 @@ def test_the_hub_view_needs_a_readable_catalog(hub_catalog):
 # --- refreshing the catalog ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flags", [["--hub"], ["--role", "samplers"]])
+@pytest.mark.parametrize("flags", [["--hub"], ["--role", "samplers"], ["hiv"]])
 def test_update_does_not_combine_with_listing_options(flags):
     result = _catalog("--update", *flags)
 

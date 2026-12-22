@@ -199,8 +199,8 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 | `chemsampler run` | Search for better compounds than the seeds, round by round, with the project's samplers and annotators. |
 | `chemsampler resume` | Continue a stopped run, or give a finished one more rounds; the rounds already done are kept. |
 | `chemsampler annotate` | Score your seeds, or any molecule, with the project's annotators; nothing is generated. |
-| `chemsampler catalog` | List the fetched images (on the cluster, or `--local`), marking those the project uses and naming those it lacks; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
-| `chemsampler remove` | Delete fetched images (on the cluster, or `--local`): `remove ID[@v1] ...`, or `--unused` for all the project does not name at its version. Asks first; never edits `input/*.csv`. |
+| `chemsampler catalog` | List the models you have downloaded, on the cluster (or `--local`), marking those the project uses and naming those it lacks; or search those the Hub offers (`--hub`). |
+| `chemsampler remove` | Delete downloaded models to free space, on the cluster (or `--local`): `remove ID[@v1] ...`, or `--unused` for all this project does not name (another project may). Asks first; your project's files stay as they are. |
 
 ```bash
 chemsampler fetch                                # everything input/*.csv lists, to the cluster
@@ -216,7 +216,8 @@ chemsampler annotate                             # score the seeds in input/seed
 chemsampler annotate --smiles "CCO"              # score any molecule
 chemsampler annotate --model eos9ei3@v1 --smiles "CCO"   # one model, no project needed
 chemsampler catalog                              # the cluster's images: used, release, size
-chemsampler catalog --hub --role samplers        # what the Hub offers, generators and libraries
+chemsampler catalog --hub malaria                # the Hub's models on a topic, as ID@version
+chemsampler catalog --hub --role samplers        # its generators and libraries
 chemsampler remove eos9p57 --local               # this machine's image, after asking
 chemsampler remove --unused                      # everything input/*.csv does not name
 ```

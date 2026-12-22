@@ -445,11 +445,13 @@ def test_a_failure_is_one_red_line_on_stderr_and_nothing_on_stdout(monkeypatch):
     assert "cannot reach isaura" in result.stderr
 
 
-def test_suggest_is_listed_in_the_help_as_a_developer_tool():
-    result = CliRunner().invoke(cli, ["--help"], terminal_width=80)
+def test_suggest_is_not_listed_but_works_and_says_it_is_for_developers():
+    # it needs access to Ersilia's precalculations
+    listed = CliRunner().invoke(cli, ["--help"], terminal_width=80)
+    own = CliRunner().invoke(cli, ["suggest", "--help"], terminal_width=80)
 
-    assert "suggest" in result.output
-    assert "developers" in result.output
+    assert "suggest" not in listed.output
+    assert own.exit_code == 0 and "(Developers)" in own.output
 
 
 # --- only annotation models: the ones that give scores -----------------------------------

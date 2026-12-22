@@ -6,6 +6,7 @@ else queries the Hub.
 """
 
 import csv
+import dataclasses
 import datetime
 import importlib.metadata
 import json
@@ -16,17 +17,19 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..utils.logging import logger
+from . import sif
 from .client import SIMILARITY_MODEL_IDS, not_allowed_similarity_message
 
 #: The catalog file, in the repository and shipped with the package.
 CATALOG_PATH = Path(__file__).with_name("catalog.csv")
 
 ROLES = ("samplers", "annotators")
-_COLUMNS = ["role", "identifier", "title", "task", "subtask"]
+_COLUMNS = ["role", "identifier", "title", "task", "subtask", "version", "size"]
 _HEADER = re.compile(
     r"^# chemsampler catalog, built (\d{4}-\d{2}-\d{2}), ersilia (\S+)$"
 )
@@ -53,6 +56,20 @@ class CatalogEntry:
     task: str
     #: What kind of sampler it is: "Generation" or "Similarity search".
     subtask: str
+    #: The newest major version with an image to run (`v1`); empty if there is none.
+    version: str = ""
+    #: That image's size in bytes.
+    size: int = 0
+
+    @property
+    def usable(self) -> bool:
+        """Whether chemsampler can run it: supported, and with an image."""
+        return self.supported and bool(self.version)
+
+    def matches(self, words: Sequence[str]) -> bool:
+        """Whether every word is in its id, title or kind (any case)."""
+        text = f"{self.identifier} {self.title} {self.subtask}".lower()
+        return all(word.lower() in text for word in words)
 
     @property
     def supported(self) -> bool:
@@ -132,6 +149,10 @@ def read_catalog(path=None) -> Catalog:
     for number, row in enumerate(reader, start=1):
         if row["role"] not in ROLES or not row["identifier"]:
             raise ValueError(f"{path} row {number} is not valid; {rebuild}")
+        try:
+            row["size"] = int(row["size"])
+        except ValueError:
+            raise ValueError(f"{path} row {number} is not valid; {rebuild}") from None
         entries.append(CatalogEntry(**row))
     return Catalog(header[1], header[2], tuple(entries))
 
@@ -160,7 +181,7 @@ def write_catalog(entries: Sequence[CatalogEntry], path=None) -> None:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(_COLUMNS)
         for e in ordered:
-            writer.writerow([e.role, e.identifier, e.title, e.task, e.subtask])
+            writer.writerow([getattr(e, column) for column in _COLUMNS])
     os.replace(temporary, path)
 
 
@@ -254,11 +275,12 @@ def _card(model_id: str) -> dict | None:
 
 def build_catalog() -> list[CatalogEntry]:
     """
-    Build the catalog from the Hub, which takes about 20 s.
+    Build the catalog from the Hub, which takes about 30 s.
 
     Two list calls give the Sampling and Annotation models, and one card per
     Sampling model gives its Subtask: Generation or Similarity search. Sampling
-    models with any other Subtask are left out: they are not samplers here.
+    models with any other Subtask are left out: they are not samplers here. The
+    images' bucket is then asked for each model's newest version.
 
     Raises
     ------
@@ -288,7 +310,15 @@ def build_catalog() -> list[CatalogEntry]:
         entries.append(
             CatalogEntry("annotators", row["Identifier"], row["Title"], row["Task"], "")
         )
-    return entries
+    logger.info(f"Looking for the images of {len(entries)} models")
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        images = pool.map(lambda e: sif.latest_image(e.identifier), entries)
+        return [
+            entry
+            if image is None
+            else dataclasses.replace(entry, version=image[0], size=image[1])
+            for entry, image in zip(entries, images)
+        ]
 
 
 def update_catalog(path=None) -> CatalogUpdate:
@@ -311,7 +341,7 @@ def update_catalog(path=None) -> CatalogUpdate:
         previous = None
     entries = build_catalog()
     diff = diff_catalogs(previous, entries)
-    if previous is not None and diff.empty:
+    if previous is not None and set(previous.entries) == set(entries):
         return CatalogUpdate(previous, previous, diff, written=False)
     write_catalog(entries, path)
     return CatalogUpdate(read_catalog(path), previous, diff, written=True)

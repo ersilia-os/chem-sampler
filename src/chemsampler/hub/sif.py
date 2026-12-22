@@ -33,6 +33,9 @@ BUCKET_URL = "https://models-sif.s3.amazonaws.com"
 #: A major version, the only kind an image exists for.
 _MAJOR = re.compile(r"v[1-9][0-9]*")
 
+#: Up to where `latest_image` looks: well above the highest there is (v5 in 2026).
+_HIGHEST_MAJOR = 9
+
 #: What a download script writes as its result (one row), or `error` alone.
 FACTS = ("sha256", "size", "docker", "framework", "consistency")
 
@@ -216,6 +219,18 @@ def remote(name: str, timeout: float = 30) -> Remote | None:
         raise RuntimeError(f"{image_url(name)}: HTTP {e.code}") from e
     except (urllib.error.URLError, TimeoutError) as e:
         raise RuntimeError(f"cannot reach {BUCKET_URL}: {e}") from e
+
+
+def latest_image(model_id: str) -> tuple[str, int] | None:
+    """
+    The newest major version a model has an image for, and its size in bytes; None
+    if it has none. The versions are tried one by one: the bucket cannot be listed.
+    """
+    for major in range(_HIGHEST_MAJOR, 0, -1):
+        found = remote(image_name(model_id, f"v{major}"))
+        if found is not None:
+            return f"v{major}", found.size
+    return None
 
 
 def download_script(model_id: str, name: str, folder: str, size: int) -> str:

@@ -12,6 +12,7 @@ from click.testing import CliRunner
 from chemsampler import config, runs, store
 from chemsampler.cli import cli
 from chemsampler.hub import catalog
+from chemsampler.hub.sif import Remote
 from chemsampler.settings import Settings
 
 from .conftest import make_image, make_project
@@ -1131,17 +1132,27 @@ def test_catalog_update_writes_the_catalog_file_end_to_end(tmp_path, monkeypatch
             return [{"Identifier": ident, "Title": "T", "Task": kind}]
         return {"Subtask": "Generation"}
 
+    images = {"eos9taz_v1.sif": 5, "eos9taz_v3.sif": 7}
+    monkeypatch.setattr(
+        "chemsampler.hub.sif.remote",
+        lambda name: Remote("etag", images[name]) if name in images else None,
+    )
     monkeypatch.setattr(catalog, "_run_ersilia", hub)
 
     result = CliRunner().invoke(cli, ["catalog", "--update"])
+    built = catalog.read_catalog(path).entries
     again = CliRunner().invoke(cli, ["catalog", "--update"])
+    images["eos4zfy_v1.sif"] = 9
+    published = CliRunner().invoke(cli, ["catalog", "--update"])
 
     assert result.exit_code == 0 and "Catalog created: 1 samplers" in result.output
-    assert [e.identifier for e in catalog.read_catalog(path).entries] == [
-        "eos9taz",
-        "eos4zfy",
+    assert [(e.identifier, e.version, e.size) for e in built] == [
+        ("eos9taz", "v3", 7),
+        ("eos4zfy", "", 0),
     ]
     assert "up to date" in again.output
+    assert "the same models; titles or images changed" in published.output
+    assert catalog.read_catalog(path).by_id()["eos4zfy"].version == "v1"
 
 
 # --- a run inside a project ---------------------------------------------------------
@@ -1514,6 +1525,8 @@ def test_every_command_is_described_in_full_in_the_help():
     assert result.exit_code == 0, result.output
     for name, command in cli.commands.items():
         assert command.short_help, f"{name} has no short description"
+        if command.hidden:
+            continue
         # click cuts a description with "..." when it is too long for the line
         assert command.short_help in " ".join(result.output.split()), name
     # the usage line ends in `[ARGS]...` by design: look only at the command list
@@ -1526,8 +1539,10 @@ def test_the_help_lists_commands_in_the_order_a_user_needs_them():
 
     positions = [
         result.output.index(f"  {name} ")
-        for name in ("init", "fetch", "run", "annotate", "catalog", "suggest")
+        for name in ("init", "fetch", "run", "annotate", "catalog", "remove")
     ]
+    # it needs access to Ersilia's precalculations: it works, but is not listed
+    assert "suggest" not in result.output
 
     assert positions == sorted(positions)
 

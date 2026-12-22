@@ -16,7 +16,9 @@ from ..options import (
 
 
 @chemsampler_cli.command(
-    "remove", short_help="Delete fetched images, on the cluster or --local."
+    "remove",
+    short_help="Delete downloaded models to free space; your project's files stay as "
+    "they are.",
 )
 @project_option
 @image_options
@@ -43,8 +45,8 @@ def remove_cmd(
     ids: tuple[str, ...],
 ) -> None:
     """
-    Delete images (ID, or ID@v1 for one version), on the cluster or --local; the
-    input lists stay as they are.
+    Delete downloaded models (ID, or ID@v1 for one version) to free space, on the
+    cluster or --local; your project's files stay as they are.
     """
     from ...config import plan_fetch
     from ...models.annotator import RDKIT_ANNOTATORS
@@ -130,6 +132,7 @@ def remove_cmd(
                 f"  {model_id} {version} is used by this project: `chemsampler run` "
                 "will need `chemsampler fetch` again."
             )
+    click.echo(f"This frees {_gigabytes(fetched, chosen)}.")
     click.echo(
         "Other projects, and other people, may use this folder; chemsampler cannot tell."
     )
@@ -155,8 +158,17 @@ def remove_cmd(
             failures.append((name, str(e)))
     done = [n for n in chosen if n not in dict(failures)]
     if done:
-        click.echo(f"Removed {len(done)} image(s): {', '.join(done)}")
+        click.echo(
+            f"Removed {len(done)} image(s), {_gigabytes(fetched, done)}: "
+            f"{', '.join(done)}"
+        )
     for name, reason in failures:
         click.secho(f"{name}: could not be removed: {reason}", fg="red")
     if failures or absent:
         sys.exit(1)
+
+
+def _gigabytes(fetched: dict, names: list[str]) -> str:
+    """The size of these images together, those of unknown size left out."""
+    sizes = [fetched[name].get("size") for name in names]
+    return f"{sum(s for s in sizes if isinstance(s, int)) / 1e9:.2f} GB"

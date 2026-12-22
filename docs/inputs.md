@@ -60,7 +60,7 @@ can mix them; the catalog knows which is which:
 In each round every sampler works on every new seed, and the generators that did best
 are run again on theirs (a similarity model would return the same); the `source` column
 says which sampler proposed each molecule.
-`chemsampler catalog --hub --role samplers` lists them all with their kind. Both
+`chemsampler catalog --hub --role samplers` lists them all with their kind and version. Both
 lists are yours to write: no command changes them.
 
 ## Annotators
@@ -122,8 +122,13 @@ Every Hub model is checked against
 [`src/chemsampler/hub/catalog.csv`](../src/chemsampler/hub/catalog.csv): samplers
 must be labelled Sampling (Generation, or Similarity search for the six above),
 annotators Annotation. The catalog lists only models the Hub lists (the Ready
-ones). The check is instant and works offline.
+ones), and for each one the newest major version there is an image of, with its size.
+The check is instant and works offline.
 
-`chemsampler catalog --update` rebuilds the catalog from the Hub (about 20 s, needs
+`chemsampler catalog --hub malaria` searches it by id and title, and gives each model as
+the CSVs and `fetch` need it (`eos4zfy@v1`: model `eos4zfy`, version `v1`). Models
+chemsampler cannot run are left out.
+
+`chemsampler catalog --update` rebuilds the catalog from the Hub (about 30 s, needs
 a network connection), tells you which models are new or gone, and leaves the file
 untouched if the Hub cannot be reached. Commit the file after running it.

@@ -219,7 +219,8 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    Every model is checked against the catalog in `src/chemsampler/hub/catalog.csv`
    (offline), so one that is not in it (not Ready, such as `eos2401` today, or
    newer than the catalog) or is labelled for another role is refused with a
-   message; relay it and let the user decide. If the user says a model should be
+   message; relay it and let the user decide. `chemsampler catalog --hub <words>`
+   searches it, and gives each model's version. If the user says a model should be
    there, suggest `chemsampler catalog --update`, which refreshes the catalog from the Hub.
    Write `samplers.csv` (`model,version`) and `annotators.csv` (from step 1),
    each Hub model with its major version (`v1`, always required; empty for rdkit

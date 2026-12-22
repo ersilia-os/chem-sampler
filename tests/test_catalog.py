@@ -15,6 +15,13 @@ from chemsampler.hub.catalog import (
     write_catalog,
 )
 
+
+@pytest.fixture(autouse=True)
+def no_images(monkeypatch):
+    """The images' bucket, empty: what it adds is tested through the command."""
+    monkeypatch.setattr("chemsampler.hub.sif.latest_image", lambda model_id: None)
+
+
 GENERATOR = CatalogEntry("samplers", "eos9taz", "MoLeR", "Sampling", "Generation")
 SIMILARITY = CatalogEntry(
     "samplers", "eos8nyg", "Reference library", "Sampling", "Similarity search"
@@ -66,11 +73,11 @@ def test_a_missing_catalog_says_how_to_build_it(tmp_path):
 @pytest.mark.parametrize(
     "text",
     [
-        "role,identifier,title,task,subtask\n",  # no header line
+        "role,identifier,title,task,subtask,version,size\n",  # no header line
         "# chemsampler catalog, built 2026-10-29, ersilia 0.1.62\nwrong,columns\n",
         (
             "# chemsampler catalog, built 2026-10-29, ersilia 0.1.62\n"
-            "role,identifier,title,task,subtask\nboss,eos1,T,Sampling,Generation\n"
+            "role,identifier,title,task,subtask,version,size\nboss,eos1,T,Sampling,Generation,v1,1\n"
         ),
     ],
 )
