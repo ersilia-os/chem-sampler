@@ -195,9 +195,9 @@ def search(
     that exception with the `Result` of the rounds finished before it as
     `partial`. It is absent when no round finished.
 
-    With `checkpoint`, `pairs.csv` and `seeds.csv` are written before the round's
-    own `round<n>.csv`, which marks it as done. What to run next is worked out
-    from those tables alone, so rounds read back lead to exactly the state the
+    With `checkpoint`, every table is written after each round, and the round's own
+    `round<n>.csv` last: it marks the round as done. What to run next is worked out
+    from `pairs.csv` and the rounds' tables alone, so rounds read back lead to exactly the state the
     first call reached. The round that was interrupted is run again whole.
     """
     if not isinstance(samplers, (list, tuple)):
@@ -652,7 +652,7 @@ class _State:
                 f"{row['smiles']}; this seed is left out of the next rounds"
             )
             return
-        logger.info(f"{where}: score = {score}")
+        logger.info(f"{where}: score {score:.4g}")
         failing = [
             spec.annotator_id
             for spec in guards_of(self.annotators)
@@ -715,7 +715,7 @@ def _run_round(
 ) -> tuple[pd.DataFrame, list[dict]]:
     """Run a round's pairs and score what they give: its table and its attempts."""
     samplers = len(state.pool.samplers)
-    logger.info(
+    logger.detail(
         f"Round {number}: {len(plan.new) // samplers} new seed(s) x {samplers} "
         f"sampler(s) + {len(plan.repeated)} repeated pair(s) = {len(plan.pairs)} job(s)"
     )
@@ -773,7 +773,7 @@ def _merge(
             if s.sampler not in samplers:
                 samplers.append(s.sampler)
     if dropped:
-        logger.info(
+        logger.detail(
             f"Round {number}: {len(dropped)} compound(s) dropped, the same molecule "
             "as a seed (InChIKey)"
         )
@@ -830,6 +830,8 @@ class _Saved:
         result = state.result()
         if number:
             write_table(self._path("pairs.csv"), result.pairs)
+            write_table(self._path("compounds.csv"), result.compounds)
+            write_table(self._path("summary.csv"), result.summary)
         write_table(self._path("seeds.csv"), result.seeds)
         write_table(self._path(f"round{number}.csv"), table)
 

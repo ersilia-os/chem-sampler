@@ -136,10 +136,11 @@ satisfied the guard-rails.
 | `--max-seed-tanimoto` | 1 | highest similarity between the new seeds of a round (1: no limit) |
 | `--max-stale-rounds` | 3 | rounds in a row without improvement before it stops (0: never) |
 | `--tolerance` | 0 | how much a round must beat the best score to count as an improvement |
+| `--max-wait` | 60 | minutes to wait for a cluster that cannot be reached (VPN or ssh down) before the run stops |
 
 With 9 samplers and these defaults, a round after the first is up to 95 sampling jobs.
 
-A run writes five kinds of tables:
+A run writes five kinds of tables, all of them brought up to date after every round:
 
 | File | One row per | What it holds |
 |---|---|---|
@@ -172,8 +173,11 @@ the round's seed-sampler pairs, side by side, then, once those are done, every
 seed's new candidates with every Hub annotator (`mw`, `qed` and `tanimoto` are computed
 here). With `--local`, all of that runs here instead, one after another, which may be
 slow. The terminal waits, checking every 10 s (every 60 s once a step passes 5
-minutes), and says how many jobs are pending, running and done. Ctrl-C cancels the
-run's jobs and keeps the rounds already finished.
+minutes); one line says how many jobs are waiting, running and done (in a log file,
+one every 5 minutes), and each round ends with one on its best molecule. `--verbose`
+shows more. If the connection drops, the run waits for the cluster, up to
+`--max-wait` minutes. Ctrl-C cancels the run's jobs and keeps the rounds already
+finished.
 
 chemsampler, the project and its results stay on your machine: it reaches the
 cluster over `ssh`, copying each job's files there and its output back. The
@@ -191,7 +195,7 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 | `chemsampler init` | Create a project to start an analysis, with its compounds, samplers and annotators (`--from`: copied from another project). |
 | `chemsampler config` | Show, create or check the settings for running models, on this machine or on a cluster (HPC): `--check` checks a cluster over ssh (`--job`: with a short job too; `--local`: this machine instead), `--new` writes a first one to edit. |
 | `chemsampler fetch` | Download the models an analysis needs, to the cluster (HPC) or to this machine (`--local`). Never edits `input/*.csv`. |
-| `chemsampler run` | Look for better molecules than the seeds, round by round. |
+| `chemsampler run` | Search for better compounds than the seeds, round by round, with the project's samplers and annotators. |
 | `chemsampler resume` | Continue a stopped run from the rounds it finished. |
 | `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation; models run on this machine. |
 | `chemsampler catalog` | List the fetched images (on the cluster, or `--local`), marking those the project uses and naming those it lacks; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |

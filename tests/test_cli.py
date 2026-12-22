@@ -226,6 +226,7 @@ def test_a_run_records_how_it_was_launched(tmp_path):
         "seeds": {"s0": "CCO"},
         **dataclasses.asdict(Settings(n_rounds=1, tolerance=0.1)),
         "hpc": None,
+        "max_wait": 60,
         "verbose": False,
         "status": "finished",
     }
@@ -324,11 +325,39 @@ def test_the_report_gives_the_best_compound_and_why_the_run_ended(
 
     assert result.exit_code == 0, result.output
     output = " ".join(result.output.split())
-    assert "Best compound: C (score=16.043, round 1, from s0 by eos9taz; input s0)" in (
+    assert "Best compound: C (score 16.04, round 1, from s0 by eos9taz; input s0)" in (
         output
     )
-    assert "Round 1: 16.04 (new best) Round 2: 86.18 Total" in output
-    assert "The run ended because it reached its 2 round(s)." in output
+    assert "Round 1: best 16.04 from s0 (eos9taz), improved from 46.07" in output
+    assert "Round 2: best 86.18 from s1 (eos9taz), no improvement on 16.04" in output
+    assert "The run ended because it reached its 2 round(s), after 0.0 min." in output
+    assert "INFO" not in output  # times and levels are for --verbose
+
+
+def test_the_results_are_saved_after_every_round(tmp_path, monkeypatch):
+    root = _generator_project(tmp_path, [MW_LOWER])
+    seen = []
+
+    def look():  # while round 2 runs
+        for name in ("compounds", "summary"):
+            seen.append(pd.read_csv(_run_dir(root) / f"{name}.csv"))
+
+    steps = _script(monkeypatch, "C", "CCCCCC")
+    first = FakeHubModel.run
+
+    def run(self, smiles_list):
+        if len(steps) == 1:
+            look()
+        return first(self, smiles_list)
+
+    monkeypatch.setattr(FakeHubModel, "run", run)
+    result = _run(root, *ONE_CALL, "--n-rounds", "2")
+
+    assert result.exit_code == 0, result.output
+    compounds, summary = seen
+    assert compounds["smiles"].tolist() == ["C"]
+    assert summary["round"].tolist() == [0, 1]
+    assert f"Results, saved after every round: {_run_dir(root)}" in result.output
 
 
 def test_run_help_shows_every_setting_with_its_default():

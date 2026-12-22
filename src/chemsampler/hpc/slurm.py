@@ -134,6 +134,10 @@ def _when(value: str) -> str:
     return "" if value in ("Unknown", "None", "") else value
 
 
+class Unreachable(RuntimeError):
+    """The cluster did not answer: ssh failed, not what it was asked to do."""
+
+
 class Cluster:
     """The Slurm commands of one profile, and its files, here or on its login node."""
 
@@ -159,6 +163,8 @@ class Cluster:
             argv = ["bash", "-c", command]
         else:
             argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30"]
+            # a connection lost midway ends after a minute instead of hanging
+            argv += ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
             argv += [self.profile.ssh, command]
         try:
             with self._sessions:
@@ -169,7 +175,11 @@ class Cluster:
             raise RuntimeError(f"could not reach {self.where}: {e}") from e
         if done.returncode != 0:
             said = (done.stderr or done.stdout).decode(errors="replace").strip()
-            raise RuntimeError(f"on {self.where}: {said[-400:] or 'it failed'}")
+            # 255 is ssh's own failure; a command's is passed on as it is
+            lost = done.returncode == 255 and not self.here
+            raise (Unreachable if lost else RuntimeError)(
+                f"on {self.where}: {said[-400:] or 'it failed'}"
+            )
         return done.stdout
 
     def shell(self, script: str) -> str:

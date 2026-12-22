@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from .utils import progress
+
 
 @dataclass(frozen=True)
 class Ran:
@@ -50,8 +52,12 @@ class LocalExecutor:
 
     @contextlib.contextmanager
     def stage(self, label: str):
-        """Name a step of a round; nothing to do when models run here."""
-        yield
+        """Name a step of a round, shown on the terminal while its models run."""
+        progress.Progress().show(f"{label}...")
+        try:
+            yield
+        finally:
+            progress.clear()
 
 
 _LOCAL = LocalExecutor()

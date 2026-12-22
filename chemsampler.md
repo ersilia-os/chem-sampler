@@ -242,6 +242,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    - `--max-seed-tanimoto` (1, no limit): below 1, keeps near copies out of a round's new
      seeds.
    - `--max-stale-rounds` (3; 0 never stops) and `--tolerance` (0.0): when to give up.
+   - `--max-wait` (60): minutes to wait for a cluster that cannot be reached.
    - Where the models run: by default as Slurm jobs on the profile `config.json`
      (in chemsampler's folder) names as `default`; `--hpc NAME` picks another; `--local`
      runs them on this machine, which is slow and only for small tests (see

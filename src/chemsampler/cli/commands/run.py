@@ -1,5 +1,4 @@
 import dataclasses
-import math
 import os
 import signal
 import sys
@@ -57,12 +56,10 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
 
             # checks first, submits nothing
             cluster = prepare(hpc, inputs, run_dir, options["project"])
+            cluster.max_wait = options.get("max_wait", cluster.max_wait)
             images = cluster.images
             job_alive = cluster.job_alive
-            click.echo(
-                f"Running every model on the cluster of profile {hpc!r}; jobs are "
-                "checked every 10 s (every 60 s once a step passes 5 min)."
-            )
+            click.echo(f"Running every model on the cluster of profile {hpc!r}.")
         _note_images(record, images)
         if input_dir is not None:
             runs.start(run_dir, input_dir, record)
@@ -74,6 +71,7 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
         click.secho("\nInterrupted before the first round.", fg="yellow")
         sys.exit(0)
 
+    click.echo(f"Results, saved after every round: {run_dir}")
     runs.set_status(run_dir, record, "running")
     seeds = options["seeds"]
     previous = signal.signal(signal.SIGTERM, _stop_on_sigterm)
@@ -114,7 +112,7 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     runs.release_lock(run_dir)
     if hpc is not None:
         cluster.clean_up()  # the jobs' copies on the cluster; this machine keeps all
-    _report(result, elapsed, options["verbose"], run_dir)
+    _report(result, elapsed, run_dir)
 
 
 #: The command that fetches a local run's images.
@@ -143,24 +141,21 @@ def _note_images(record: dict, images: dict) -> None:
     record["images"] = now
 
 
-def _report(result, elapsed: float, verbose: bool, run_dir) -> None:
+def _report(result, elapsed: float, run_dir) -> None:
     if result.best is None:
         click.secho("No compound is better than the inputs.", fg="yellow")
     else:
         best = result.best
         click.secho(
-            f"Best compound: {best['smiles']} (score={best['score']}, round "
+            f"Best compound: {best['smiles']} (score {best['score']:.4g}, round "
             f"{best['round']}, from {best['seed']} by {best['source']}; input "
             f"{best['input']})",
             fg="green",
         )
-    if not verbose:
-        for _, row in result.summary.iterrows():
-            mark = "  (new best)" if bool(row["is_new_best"]) else ""
-            score = "none" if math.isnan(row["score"]) else f"{row['score']:.4g}"
-            click.secho(f"  Round {int(row['round'])}: {score}{mark}", fg="cyan")
-        click.secho(f"Total runtime: {elapsed / 60:.1f} min", fg="cyan")
-    click.secho(f"The run ended because {result.stopped}.", fg="cyan")
+    click.secho(
+        f"The run ended because {result.stopped}, after {elapsed / 60:.1f} min.",
+        fg="cyan",
+    )
     click.secho(f"Results written to {run_dir}", fg="green")
 
 
@@ -205,7 +200,9 @@ def _search_options(command):
 
 
 @chemsampler_cli.command(
-    "run", short_help="Look for better compounds than the seeds, over rounds."
+    "run",
+    short_help="Search for better compounds than the seeds, round by round, with the "
+    "project's samplers and annotators.",
 )
 @project_option
 @click.option(
@@ -216,16 +213,25 @@ def _search_options(command):
 @_search_options
 @mode_options
 @click.option(
+    "--max-wait",
+    default=60,
+    show_default=True,
+    type=click.IntRange(min=0),
+    help="Minutes to wait for a cluster that cannot be reached (VPN or ssh down) "
+    "before the run stops; its jobs go on meanwhile.",
+)
+@click.option(
     "--verbose",
     is_flag=True,
     default=False,
-    help="Show every model call, with timestamps.",
+    help="Show every step and model call, with timestamps.",
 )
 def run_cmd(
     path: str | None,
     seed_smiles: str | None,
     hpc: str | None,
     local: bool,
+    max_wait: int,
     verbose: bool,
     **numbers,
 ) -> None:
@@ -281,6 +287,7 @@ def run_cmd(
             "seeds": name_seeds(seeds),
             **dataclasses.asdict(settings),
             "hpc": hpc,
+            "max_wait": max_wait,
             "verbose": verbose,
             "status": "running",
         },

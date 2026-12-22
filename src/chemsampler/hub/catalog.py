@@ -353,7 +353,7 @@ def validate_models(
     if not (samplers or annotators):
         return
     catalog = catalog or read_catalog()
-    logger.info(f"Checking models against the catalog built on {catalog.built}")
+    logger.detail(f"Checking models against the catalog built on {catalog.built}")
     known = catalog.by_id()
 
     def problem(model_id: str, role: str) -> str | None:

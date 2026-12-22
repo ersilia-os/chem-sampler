@@ -16,14 +16,23 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-import click
 import pandas as pd
 
 from ..execution import Ran, seed_id
 from ..hub.client import ModelFailed, read_output
+from ..utils import progress
 from .jobs import Job, stage_folder, write_model_job, write_script_job
 from .profiles import Profile, load_profile
-from .slurm import DONE, FAILED, PENDING, RUNNING, Cluster, ClusterImages, sbatch_argv
+from .slurm import (
+    DONE,
+    FAILED,
+    PENDING,
+    RUNNING,
+    Cluster,
+    ClusterImages,
+    Unreachable,
+    sbatch_argv,
+)
 
 #: How long a job's output may take to show on the cluster's disk once Slurm
 #: says the job completed (network filesystems cache what a folder holds), and
@@ -43,9 +52,13 @@ _SLOW_CHECK_SECONDS = 60
 #: How long Slurm may not know a submitted job before it counts as lost.
 _UNKNOWN_SECONDS = 600
 
-#: How long checks may fail in a row (ssh down, Slurm not answering) before the
-#: run stops.
+#: How long checks may fail in a row (Slurm not answering) before the run stops.
 _CHECK_FAILURES_SECONDS = 180
+
+#: Minutes to wait for a cluster that cannot be reached (VPN or ssh down) before
+#: the run stops (`run --max-wait`), and how often it is tried meanwhile.
+MAX_WAIT_MINUTES = 60
+_TRY_AGAIN_SECONDS = 20
 
 RECORD_FILE = "jobs.json"
 
@@ -68,8 +81,8 @@ class SlurmExecutor:
     Calls made side by side through `map` become parallel jobs, one per seed and
     model, and each waits for its own. All of them are checked together, every
     10 s in a step's first 5 min and every 60 s after, and a line says how many
-    are pending, running and done whenever that changes. A job that fails stops
-    the run. Leaving the `with` block on any exception, Ctrl-C included, cancels
+    are waiting, running and done. While the cluster cannot be reached, everything
+    waits for it, for up to `max_wait` minutes: its jobs go on meanwhile. Leaving the `with` block on any exception, Ctrl-C included, cancels
     every job still on the cluster. `jobs.json` in the run folder records every
     job.
 
@@ -85,7 +98,7 @@ class SlurmExecutor:
     cluster : Cluster, optional
         What submits and checks the jobs (by default, the profile's).
     say : callable, optional
-        Where progress lines go.
+        Where messages go.
     """
 
     def __init__(
@@ -95,7 +108,7 @@ class SlurmExecutor:
         *,
         there: str,
         cluster=None,
-        say=click.echo,
+        say=progress.say,
     ):
         self.profile = profile
         self.run_dir = Path(run_dir)
@@ -106,10 +119,14 @@ class SlurmExecutor:
         #: The nodes this step's jobs keep off (see `stage`); None: not known yet.
         self._exclude: list[str] | None = None
         self.say = say
+        self.max_wait: float = MAX_WAIT_MINUTES
         self._lock = threading.Condition()
         self._jobs: list[Job] = []
         self._label, self._number, self._began = "jobs", 0, time.monotonic()
-        self._counts = None
+        self._progress = progress.Progress()
+        #: Held by the one thread that tries an unreachable cluster again.
+        self._trying = threading.Lock()
+        self._answered = time.monotonic()  # when an unreachable cluster came back
         self._failure = None
         self._stop = threading.Event()
         self._watcher = None
@@ -157,7 +174,8 @@ class SlurmExecutor:
         with self._lock:
             number = _stage_number(label)
             self._number = self._number + 1 if number is None else number
-            self._label, self._began, self._counts = label, time.monotonic(), None
+            self._label, self._began = label, time.monotonic()
+            self._progress = progress.Progress()
             self._set_aside(stage_folder(self.run_dir, self._number, label))
         self._exclude = self._other_nodes()
         yield
@@ -165,7 +183,7 @@ class SlurmExecutor:
         if jobs:
             failed = sum(job.failure is not None for job in jobs)
             but = f", {failed} failed" if failed else ""
-            self.say(
+            self._progress.end(
                 f"{label}: {len(jobs) - failed} job(s) done{but} ({self._minutes()})"
             )
         self._write_record()
@@ -230,6 +248,7 @@ class SlurmExecutor:
 
     def __exit__(self, kind, error, traceback):
         self._halt()
+        progress.clear()
         unfinished = [
             job.job_id
             for job in self._jobs
@@ -288,7 +307,7 @@ class SlurmExecutor:
     def _other_nodes(self) -> list[str]:
         """The nodes to keep off, asked again at each step: a cluster can grow."""
         try:
-            return self.cluster.other_nodes()
+            return self._ask(self.cluster.other_nodes)
         except RuntimeError:
             if self._exclude is None:  # without the list a job could run anywhere
                 raise
@@ -307,12 +326,14 @@ class SlurmExecutor:
 
     def _run(self, job: Job) -> None:
         there = self._there(job.folder)
-        self.cluster.send(job.folder, there)
+        self._ask(self.cluster.send, job.folder, there)
         exclude = self._exclude
         if exclude is None:  # a job outside any step
             exclude = self._exclude = self._other_nodes()
         argv = sbatch_argv(self.profile, job.model_id, job.name, there, exclude)
-        [job.job_id] = self.cluster.submit([argv])
+        # if the connection drops just as Slurm takes a job, a second one goes out:
+        # both write the same whole file, so only a little time is lost
+        [job.job_id] = self._ask(self.cluster.submit, [argv])
         with self._lock:
             self._jobs.append(job)
             self._write_record()
@@ -335,17 +356,19 @@ class SlurmExecutor:
 
     def _collect(self, job: Job) -> None:
         """Copy the job's output and logs back from the cluster."""
-        there = self._there(job.folder)
-        deadline = time.monotonic() + OUTPUT_GRACE_SECONDS
+        there, deadline = self._there(job.folder), None
         while True:
             try:
-                got = self.cluster.receive(there, job.folder, _RESULTS)
+                got = self._ask(self.cluster.receive, there, job.folder, _RESULTS)
+            except Unreachable:
+                raise
             except RuntimeError as e:
                 got, error = [], e
             else:
                 error = None
             if "output.csv" in got:
                 return
+            deadline = deadline or time.monotonic() + OUTPUT_GRACE_SECONDS
             if time.monotonic() > deadline:
                 why = f" ({error})" if error else ""
                 job.failure = (
@@ -369,8 +392,10 @@ class SlurmExecutor:
                 ]
             if live:
                 try:
-                    states = self.cluster.states([j.job_id for j in live])
+                    states = self._ask(self.cluster.states, [j.job_id for j in live])
                     failing_since = None
+                except Unreachable:
+                    return  # given up: `_ask` said so to every job
                 except RuntimeError as e:
                     states = None
                     failing_since = failing_since or time.monotonic()
@@ -400,6 +425,55 @@ class SlurmExecutor:
             job.unknown_since, job.state = None, state
             if state.category == FAILED:
                 job.failure = self._failure_message(job)
+
+    def _ask(self, call, *args):
+        """Ask the cluster something, waiting for it while it cannot be reached."""
+        while True:
+            asked = time.monotonic()
+            try:
+                return call(*args)
+            except Unreachable as e:
+                self._wait_for_cluster(asked, e)
+
+    def _wait_for_cluster(self, asked: float, error: Unreachable) -> None:
+        """
+        Try the cluster again until it answers. One thread tries, the others wait.
+
+        Raises
+        ------
+        Unreachable
+            If it has not answered after `max_wait` minutes.
+        RuntimeError
+            If the run was stopped meanwhile.
+        """
+        with self._trying:
+            if self._failure is not None:
+                raise Unreachable(self._failure)
+            if self._stop.is_set():
+                raise RuntimeError("the run was stopped")
+            if self._answered > asked:  # another thread waited for it
+                return
+            since = time.monotonic()
+            if self.max_wait:
+                self.say(
+                    f"The cluster cannot be reached; trying again for up to "
+                    f"{self.max_wait:g} min. Its jobs go on. ({error})",
+                    fg="yellow",
+                )
+            while time.monotonic() - since < self.max_wait * 60:
+                if self._stop.wait(_TRY_AGAIN_SECONDS):
+                    raise RuntimeError("the run was stopped")
+                try:
+                    self.cluster.call("true")
+                except Unreachable as e:
+                    error = e
+                    continue
+                self._answered = time.monotonic()
+                lost = (self._answered - since) / 60
+                self.say(f"The cluster answers again, after {lost:.0f} min.")
+                return
+            self._fail(f"the cluster could not be reached: {error}")
+            raise Unreachable(self._failure)
 
     def _fail(self, message: str) -> None:
         with self._lock:
@@ -439,7 +513,7 @@ class SlurmExecutor:
         return f"{int((time.monotonic() - self._began) // 60)} min"
 
     def _report(self) -> None:
-        """A progress line when the counts of this step change (lock held)."""
+        """Update the progress line with this step's counts (lock held)."""
         jobs = self._stage_jobs()
         if not jobs:
             return
@@ -449,14 +523,10 @@ class SlurmExecutor:
                 tally[FAILED] += 1
             else:
                 tally[PENDING if job.state is None else job.state.category] += 1
-        counts = tuple(tally.values())
-        if counts == self._counts:
-            return
-        self._counts = counts
         failed = f", {tally[FAILED]} failed" if tally[FAILED] else ""
-        self.say(
-            f"{self._label}: {len(jobs)} job(s): {tally[PENDING]} PD, "
-            f"{tally[RUNNING]} R, {tally[DONE]} done{failed} ({self._minutes()})"
+        self._progress.show(
+            f"{self._label}: {len(jobs)} job(s): {tally[PENDING]} waiting, "
+            f"{tally[RUNNING]} running, {tally[DONE]} done{failed} ({self._minutes()})"
         )
 
     def _write_record(self) -> None:
@@ -478,7 +548,7 @@ class SlurmExecutor:
 
 
 def prepare(
-    name: str, inputs, run_dir, project: str, *, say=click.echo
+    name: str, inputs, run_dir, project: str, *, say=progress.say
 ) -> SlurmExecutor:
     """
     Load profile `name` and check, before any job is sent, that this run can go

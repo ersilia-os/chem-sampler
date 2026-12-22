@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import os
 import signal
 import subprocess
 import threading
@@ -24,6 +25,7 @@ from chemsampler.hpc.slurm import (
     Cluster,
     ClusterImages,
     JobState,
+    Unreachable,
     parse_states,
     sbatch_argv,
 )
@@ -483,6 +485,117 @@ def test_checks_that_keep_failing_stop_the_run_after_a_while(
 
     assert result.exit_code == 1
     assert "could not check the jobs: ssh: connection refused" in result.output
+
+
+def _lose_the_cluster(monkeypatch, cluster, during, tries):
+    """The cluster goes away at the first call `during` names, for `tries` tries."""
+    left = {"tries": tries, "away": False}
+    real = {name: getattr(cluster, name) for name in ("call", during)}
+
+    def call(command, data=b""):
+        if left["away"] and command == "true":
+            left["tries"] -= 1
+            left["away"] = left["tries"] > 0
+        if left["away"]:
+            raise Unreachable("ssh: Network is unreachable")
+        return real["call"](command, data)
+
+    def lost(*args):
+        if left["tries"] == tries:
+            left["away"] = True
+        if left["away"]:
+            raise Unreachable("ssh: Network is unreachable")
+        return real[during](*args)
+
+    monkeypatch.setattr(executor_module, "_TRY_AGAIN_SECONDS", 0.01)
+    monkeypatch.setattr(cluster, "call", call)
+    monkeypatch.setattr(cluster, during, lost)
+
+
+@pytest.mark.parametrize("during", ["send", "submit", "states", "receive"])
+def test_a_run_waits_for_a_cluster_that_cannot_be_reached(
+    project, cluster, monkeypatch, during
+):
+    _lose_the_cluster(monkeypatch, cluster, during, tries=3)
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 0, result.output
+    assert result.output.count("The cluster cannot be reached") == 1
+    assert "ssh: Network is unreachable" in result.output
+    assert "The cluster answers again" in result.output
+    [run] = (project / "runs").iterdir()
+    assert sorted(p.name for p in run.glob("*.csv")) == TABLES
+
+
+def test_a_cluster_that_stays_away_stops_the_run(project, cluster, monkeypatch):
+    _lose_the_cluster(monkeypatch, cluster, "states", tries=1_000_000)
+    start = time.monotonic()
+
+    result = _run(project, "--hpc", "test", "--max-wait", "0")
+
+    assert result.exit_code == 1
+    assert "the cluster could not be reached: ssh: Network" in result.output
+    assert "chemsampler resume" in result.output
+    assert time.monotonic() - start < 10
+
+
+def test_ctrl_c_works_while_the_cluster_is_away(project, cluster, monkeypatch):
+    _lose_the_cluster(monkeypatch, cluster, "states", tries=1_000_000)
+    monkeypatch.setattr(executor_module, "_TRY_AGAIN_SECONDS", 30)
+    waiting = cluster.states
+
+    def interrupt(ids):
+        threading.Timer(0.3, os.kill, [os.getpid(), signal.SIGINT]).start()
+        monkeypatch.setattr(cluster, "states", waiting)
+        return waiting(ids)
+
+    monkeypatch.setattr(cluster, "states", interrupt)
+    start = time.monotonic()
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 0, result.output
+    assert "Interrupted!" in result.output and "chemsampler resume" in result.output
+    assert result.output.count("The cluster cannot be reached") == 1
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("code, lost", [(255, True), (1, False)])
+def test_only_a_failure_of_ssh_itself_means_unreachable(
+    tmp_path, monkeypatch, code, lost
+):
+    ssh = tmp_path / "ssh"
+    ssh.write_text(f"#!/bin/bash\necho no >&2\nexit {code}\n")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+
+    with pytest.raises(RuntimeError, match="on login: no") as failed:
+        Cluster(Profile("c", ssh="login")).call("true")
+
+    assert isinstance(failed.value, Unreachable) is lost
+
+
+def test_progress_updates_in_place_on_a_terminal_and_is_rare_in_a_file(
+    monkeypatch, capsys
+):
+    from chemsampler.utils import progress
+
+    def step():
+        line = progress.Progress()
+        line.show("1 done")
+        line.show("2 done")
+        line.end("all done")
+        progress.say("Round 1: best 1")
+        return capsys.readouterr().out
+
+    assert step() == "all done\nRound 1: best 1\n"
+    monkeypatch.setattr(progress, "EVERY_SECONDS", 0)
+    assert step() == "1 done\n2 done\nall done\nRound 1: best 1\n"
+    monkeypatch.setattr(progress, "live", lambda: True)
+    clear = "\r\x1b[K"
+    assert step() == f"{clear}1 done{clear}2 done{clear}{clear}Round 1: best 1\n"
 
 
 def test_jobs_are_checked_often_early_in_a_step_then_less(tmp_path):

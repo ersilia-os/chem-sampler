@@ -29,13 +29,16 @@ A job is always one seed and one model.
 The README's [What a run does](../README.md#what-a-run-does) has the rules and the
 options that set how many.
 
-The seeds themselves are scored first, as round 0. The terminal shows one line
-whenever the jobs of a step change state:
+The seeds themselves are scored first, as round 0. The terminal shows one line that
+updates in place while a step's jobs wait and run, then one that stays per round:
 
 ```
-Round 1 · sampling: 2 job(s): 1 PD, 1 R, 0 done (3 min)
-Round 1 · sampling: 2 job(s) done (5 min)
+Round 1 · sampling: 2 job(s): 1 waiting, 1 running, 0 done (3 min)
+Round 1: best 48.14 from s0 (eos633t), improved from -5.177; 199 compounds, 199 new
 ```
+
+In a file (`chemsampler run > run.log`), the first is written every 5 minutes at most,
+and each step ends with `Round 1 · sampling: 2 job(s) done (5 min)`.
 
 Each step waits in the cluster's queue, so a run is worth sending when its models
 are slow; fast models can finish sooner locally.
@@ -166,9 +169,11 @@ Every round is saved as soon as it is ranked, so a stopped run is never lost:
   stops with it and its jobs carry on alone. Start long runs inside `tmux` or
   `screen`. If it happens anyway, `resume` cancels what the run left on the
   cluster before going on.
-- **The connection drops** (VPN, ssh or Slurm down): the run stops after 3
-  minutes of failed checks; `resume` continues it once the cluster answers again. A
-  job Slurm has not known for 10 minutes counts as failed.
+- **The connection drops** (VPN or ssh down): the run says so and waits, trying again
+  every 20 s for up to an hour (`run --max-wait`, in minutes); its jobs go on
+  meanwhile. After that it stops, and `resume` continues it once the cluster answers
+  again. If Slurm itself does not answer, the run stops after 3 minutes. A job Slurm
+  has not known for 10 minutes counts as failed.
 
 ## Resuming a run
 
