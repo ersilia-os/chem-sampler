@@ -81,7 +81,7 @@ class TanimotoAnnotator(_RDKitAnnotator):
     Similarity to the run's seeds: each molecule's highest Morgan-fingerprint
     Tanimoto to any of them, on a 0-1 scale.
 
-    Built without seeds; `hill_climb` binds the run's with `against`.
+    Built without seeds; `search` binds the run's inputs with `against`.
 
     Parameters
     ----------

@@ -50,8 +50,9 @@ can mix them; the catalog knows which is which:
   (Enamine Hit Locator), `eos3pu0` (Enamine Liquid Stock), `eos9b1c` (Molport) and
   `eos8698` (Enamine REAL sample); the Hub's others call outside services.
 
-In each round every sampler works on the current best molecule, and their
-candidates are put together; the `source` column says which sampler proposed each.
+In each round every sampler works on every new seed, and the generators that did best
+are run again on theirs (a similarity model would return the same); the `source` column
+says which sampler proposed each molecule.
 `chemsampler catalog --hub --role samplers` lists them all with their kind, and
 `chemsampler fetch ID@v1 [ID@v1 ...]` sets `samplers.csv` to the samplers it is
 given (`annotators.csv` is always yours to write).
@@ -61,18 +62,17 @@ given (`annotators.csv` is always yours to write).
 `source` is `ersilia` (`model` is a Hub id) or `rdkit` (`model` is `mw`, `qed` or
 `tanimoto`). `cutoff` is a number, or `min-max` with `direction` `range`
 (`higher`/`lower` take a single number, and only a guard-rail can be a range).
-Only the primary can leave it empty: it then has no cutoff and is simply optimized.
-`priority` is `primary` (optimized; exactly one) or `guard-rail` (a constraint every
-winner must satisfy).
+Only the primary can leave it empty: a run stops once a molecule meets the primary's
+cutoff, and without one goes on for all its rounds. `priority` is `primary` (optimized;
+exactly one) or `guard-rail` (a constraint every new seed must satisfy).
 
-`tanimoto` is each candidate's highest similarity to any of the seeds (Morgan
+`tanimoto` is each candidate's highest similarity to any seed of `input.csv` (Morgan
 fingerprints, radius 2, 2048 bits; a seed itself scores 1.0), and `nearest_seed` in
 the tables says which seed that is. The similarity to the candidate's own seed is
 always there too, as `tanimoto_to_seed`.
 As a guard-rail, `1,lower` (what `init` writes) accepts any similarity and only reports
-it. Other cutoffs keep candidates near one of the seeds (`0.4,higher`), away from
-all of them (`0.6,lower`) or both (`0.4-0.9,range`); as a primary, `lower` pushes the
-search away from the seeds. `mw`, `qed` and `tanimoto` are computed by chemsampler
+it. A lower cutoff (`0.8,lower`) keeps candidates away from all of them; `higher` and
+`range` work too. As a primary, `lower` pushes the search away from the seeds. `mw`, `qed` and `tanimoto` are computed by chemsampler
 itself, with the RDKit it pins, on the machine that drives the run, also for a
 cluster run: nothing to fetch, and the same values everywhere. `column` (a multi-output Hub model) is optional.
 

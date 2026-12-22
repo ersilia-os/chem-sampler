@@ -24,7 +24,6 @@ from chemsampler.hpc.slurm import (
     Cluster,
     ClusterImages,
     JobState,
-    freest,
     parse_states,
     sbatch_argv,
 )
@@ -33,11 +32,14 @@ from .conftest import make_image, make_project, write_profiles
 
 # --- fake models that a "node" (bash) can run -----------------------------------------
 
-#: run.sh bodies: generator and similarity write fixed neighbours; the annotator
-#: scores each SMILES by its length, so values are easy to predict.
+#: run.sh bodies: the samplers lengthen the molecule they get (CCO: CCON, CCOC and
+#: CCOCC); the annotator scores each SMILES by its length, so values are easy to
+#: predict.
 RUN_SH = {
-    "eos9taz": "printf 'smi_0,smi_1\\nCCN,CCC\\n' > \"$3\"\n",
-    "eos8nyg": "printf 'smi_00\\nCCCl\\n' > \"$3\"\n",
+    "eos9taz": (
+        'awk -F, \'NR==1{print "smi_0,smi_1"} NR>1{print $1"N,"$1"C"}\' "$2" > "$3"\n'
+    ),
+    "eos8nyg": 'awk -F, \'NR==1{print "smi_00"} NR>1{print $1"CC"}\' "$2" > "$3"\n',
     "eos4zfy": (
         'awk -F, \'NR==1{print "smiles,score"} NR>1{print $1","length($1)}\' '
         '"$2" > "$3"\n'
@@ -97,16 +99,16 @@ class FakeCluster(Cluster):
         self.cancelled, self.preflights, self.problems = [], [], []
         self.hold = lambda folder: False
         self.queued = set()  # job ids that stay pending until cancelled
-        self.picks = []
+        self.listings = 0
         self.on_check = None
 
     def __call__(self, profile):  # used in place of the Cluster class
         self.profile = dataclasses.replace(profile, ssh=None)
         return self
 
-    def pick_node(self, nodes):
-        self.picks.append(tuple(nodes))
-        return nodes[-1]
+    def other_nodes(self):
+        self.listings += 1
+        return ["node-x", "node-y"]
 
     def submit(self, argvs):
         ids = []
@@ -167,10 +169,36 @@ def cluster(monkeypatch):
 
 
 def _run(root, *args):
+    """Two rounds: round 2 runs its one new seed (s1, CCOCC) with both samplers."""
+    options = ["--n-rounds", "2", "--new-seeds", "1", "--max-pairs", "0", *args]
     return CliRunner().invoke(
-        cli,
-        ["run", "-p", str(root), "--seed-smiles", "CCO"] + ["--n-rounds", "2", *args],
+        cli, ["run", "-p", str(root), "--seed-smiles", "CCO", *options]
     )
+
+
+def _same_tables(here, there):
+    """Two runs' tables are the same, to the last digit (but for times)."""
+    names = sorted(p.name for p in here.glob("*.csv"))
+    assert names == sorted(p.name for p in there.glob("*.csv")) == TABLES
+    for name in names:
+        one, other = (
+            pd.read_csv(folder / name, float_precision="round_trip").drop(
+                columns="seconds", errors="ignore"
+            )
+            for folder in (here, there)
+        )
+        pd.testing.assert_frame_equal(one, other, check_exact=True)
+
+
+TABLES = [
+    "compounds.csv",
+    "pairs.csv",
+    "round0.csv",
+    "round1.csv",
+    "round2.csv",
+    "seeds.csv",
+    "summary.csv",
+]
 
 
 def _runs(root):
@@ -187,14 +215,7 @@ def test_a_run_on_the_cluster_gives_the_same_tables_as_a_local_run(project, clus
     assert local.exit_code == 0, local.output
     assert on_cluster.exit_code == 0, on_cluster.output
     here, there = _runs(project)
-    names = sorted(p.name for p in here.glob("*.csv"))
-    assert names == ["round0.csv", "round1.csv", "round2.csv", "summary.csv"]
-    for name in names:  # every value equal, RDKit's qed included
-        pd.testing.assert_frame_equal(
-            pd.read_csv(here / name, float_precision="round_trip"),
-            pd.read_csv(there / name, float_precision="round_trip"),
-            check_exact=True,
-        )
+    _same_tables(here, there)  # RDKit's qed included
     assert json.loads((there / "inputs.json").read_text())["run"]["hpc"] == "test"
 
 
@@ -221,7 +242,7 @@ def test_each_step_of_a_round_is_one_wave_of_jobs_recorded_in_jobs_json(
     }
     assert "Round 1 · sampling: 2 job(s) done" in result.output
     for argv in cluster.argvs:  # only where the profile allows
-        assert "--partition=fake" in argv and "--nodelist=node-b" in argv
+        assert "--partition=fake" in argv and "--exclude=node-x,node-y" in argv
 
 
 def test_a_job_is_one_seed_and_one_model(project, cluster):
@@ -277,20 +298,22 @@ def test_the_models_of_a_step_wait_on_the_cluster_together(project, cluster):
     assert result.exit_code == 0, result.output
 
 
-def test_a_failed_job_stops_the_run_cancels_the_rest_and_keeps_finished_rounds(
+BOOM = '{ echo "boom: out of memory" >&2; exit 1; }\n'
+
+
+def test_a_failed_annotator_job_stops_the_run_cancels_the_rest_and_keeps_rounds(
     project, cluster, store_root
 ):
-    fail_twice = (
-        'n=$(cat "$1/count" 2>/dev/null || echo 0); echo $((n+1)) > "$1/count"\n'
-        '[ "$n" -ge 1 ] && { echo "boom: out of memory" >&2; exit 1; }\n'
+    # round 2 scores what s1 and s2 gave, a job each: s1's fails, s2's waits
+    _run_sh(store_root, "eos4zfy").write_text(
+        f'grep -q CCCCOCC "$2" && {BOOM}{RUN_SH["eos4zfy"]}'
     )
-    _run_sh(store_root, "eos9taz").write_text(fail_twice + RUN_SH["eos9taz"])
-    cluster.hold = lambda f: "round2" in str(f) and f.name == "s0-eos8nyg"
+    cluster.hold = lambda f: "round2" in str(f) and f.name == "s2-eos4zfy"
 
-    result = _run(project, "--hpc", "test")
+    result = _run(project, "--hpc", "test", "--new-seeds", "2")
 
     assert result.exit_code == 1
-    assert "eos9taz on s0: Slurm job" in result.output and "FAILED" in result.output
+    assert "eos4zfy on s1: Slurm job" in result.output and "FAILED" in result.output
     assert "slurm.err" in result.output and "boom: out of memory" in result.output
     [held] = [i for i, f in cluster.folders.items() if cluster.hold(f)]
     assert cluster.cancelled == [held]
@@ -300,6 +323,42 @@ def test_a_failed_job_stops_the_run_cancels_the_rest_and_keeps_finished_rounds(
     record = json.loads((run / "jobs.json").read_text())
     states = {job["job_id"]: job["state"] for job in record["jobs"]}
     assert states[held] == "CANCELLED"
+
+
+def test_a_failed_sampler_job_is_skipped_and_the_run_goes_on(
+    project, cluster, store_root
+):
+    _run_sh(store_root, "eos9taz").write_text(BOOM)
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "Round 1 · sampling: 1 job(s) done, 1 failed" in output
+    assert "eos9taz on s0 failed and is skipped" in output
+    assert "boom: out of memory" in output
+    assert cluster.cancelled == []
+    [run] = _runs(project)
+    states = pd.read_csv(run / "pairs.csv").groupby("sampler")["state"].unique()
+    assert {k: list(v) for k, v in states.items()} == {
+        "eos8nyg": ["done"],
+        "eos9taz": ["failed"],
+    }
+
+
+def test_a_round_whose_sampler_jobs_all_fail_stops_the_run(
+    project, cluster, store_root
+):
+    for model in ("eos9taz", "eos8nyg"):
+        _run_sh(store_root, model).write_text(BOOM)
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 1
+    assert "every sampler call of round 1 failed" in result.output
+    assert "boom: out of memory" in result.output
+    [run] = _runs(project)
+    assert json.loads((run / "inputs.json").read_text())["run"]["status"] == "failed"
 
 
 def test_ctrl_c_cancels_the_jobs_on_the_cluster_and_keeps_finished_rounds(
@@ -334,7 +393,7 @@ def test_ctrl_c_cancels_and_counts_only_the_jobs_slurm_still_runs(
 ):
     pressed, released = [], []
     cluster.hold = lambda f: (
-        "round2" in str(f) and not (released and f.name == "s0-eos9taz")
+        "round2" in str(f) and not (released and f.name == "s1-eos9taz")
     )
 
     def interrupt_then_finish_one(fake, ids):
@@ -355,12 +414,12 @@ def test_ctrl_c_cancels_and_counts_only_the_jobs_slurm_still_runs(
     assert result.exit_code == 0, result.output
     assert "Cancelled 1 job(s) still on the cluster." in result.output
     round2 = {f.name: i for i, f in cluster.folders.items() if "round2" in str(f)}
-    assert cluster.cancelled == [round2["s0-eos8nyg"]]
+    assert cluster.cancelled == [round2["s1-eos8nyg"]]
     [run] = _runs(project)
     record = json.loads((run / "jobs.json").read_text())
     states = {job["job_id"]: job["state"] for job in record["jobs"]}
-    assert states[round2["s0-eos9taz"]] == "COMPLETED"
-    assert states[round2["s0-eos8nyg"]] == "CANCELLED"
+    assert states[round2["s1-eos9taz"]] == "COMPLETED"
+    assert states[round2["s1-eos8nyg"]] == "CANCELLED"
 
 
 def test_ctrl_c_after_every_job_finished_cancels_nothing(project, cluster, monkeypatch):
@@ -487,12 +546,7 @@ def test_a_resumed_cluster_run_cancels_what_a_killed_attempt_left_and_keeps_its_
     assert "Cancelled 2 job(s) an earlier attempt left running." in result.output
     assert sorted(cluster.cancelled) == round2
     first, _ = _runs(project)
-    for name in ("round0.csv", "round1.csv", "round2.csv", "summary.csv"):
-        pd.testing.assert_frame_equal(
-            pd.read_csv(first / name),
-            pd.read_csv(run / name),
-            check_exact=True,
-        )
+    _same_tables(first, run)
     jobs = json.loads((run / "jobs.json").read_text())["jobs"]
     assert {job["attempt"] for job in jobs} == {1, 2}
     redone = [job for job in jobs if job["attempt"] == 2]
@@ -602,14 +656,37 @@ def test_a_cluster_run_keeps_everything_here_and_cleans_the_cluster_s_copy(
     assert not (project.parent / "cluster" / "work" / "proj" / run.name).exists()
 
 
-def test_each_step_s_jobs_go_to_one_node(project, cluster):
+def test_the_nodes_to_keep_off_are_asked_at_each_step(project, cluster, monkeypatch):
+    def down_after_the_first():  # Slurm stops answering: the last list still holds
+        cluster.listings += 1
+        if cluster.listings > 1:
+            raise RuntimeError("ssh: connection refused")
+        return ["node-x"]
+
+    monkeypatch.setattr(cluster, "other_nodes", down_after_the_first)
+
     result = _run(project, "--hpc", "test")
 
     assert result.exit_code == 0, result.output
-    steps = 1 + 2 * 2  # the seed's annotation, then sampling and annotation per round
-    assert cluster.picks == [("node-a", "node-b")] * steps
+    # the seed's annotation, then sampling and annotation per round
+    assert cluster.listings == 1 + 2 * 2
     for argv in cluster.argvs:
-        assert [a for a in argv if a.startswith("--nodelist")] == ["--nodelist=node-b"]
+        assert "--exclude=node-x" in argv
+
+
+def test_no_job_goes_out_without_knowing_the_nodes_to_keep_off(
+    project, cluster, monkeypatch
+):
+    def down():
+        raise RuntimeError("ssh: connection refused")
+
+    monkeypatch.setattr(cluster, "other_nodes", down)
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 1
+    assert "connection refused" in result.output
+    assert cluster.argvs == []
 
 
 def test_a_job_runs_its_image_from_the_cluster_s_folder(project, cluster, store_root):
@@ -844,7 +921,9 @@ def test_sbatch_asks_for_the_profile_s_nodes_and_the_model_s_resources():
         models={"eos8nyg": {"cpus": 8, "time": "02:00:00"}},
     )
 
-    argv = sbatch_argv(profile, "eos8nyg", "eos8nyg-r1", "/runs/x", "node-b")
+    argv = sbatch_argv(
+        profile, "eos8nyg", "eos8nyg-r1", "/runs/x", ["node-c", "node-d"]
+    )
 
     assert argv[:2] == ["sbatch", "--parsable"] and argv[-1] == "/runs/x/job.sh"
     for expected in [
@@ -856,7 +935,7 @@ def test_sbatch_asks_for_the_profile_s_nodes_and_the_model_s_resources():
         "--partition=spot",
         "--qos=low",
         "--account=lab",
-        "--nodelist=node-b",
+        "--exclude=node-c,node-d",
         "--mem=4G",
         "--time=02:00:00",
         "--output=/runs/x/slurm.out",
@@ -865,20 +944,28 @@ def test_sbatch_asks_for_the_profile_s_nodes_and_the_model_s_resources():
         assert expected in argv
     plain = sbatch_argv(Profile("p"), "qed", "qed-r1", "/runs/y")
     flags = [a.split("=")[0] for a in plain]
-    assert not {"--nodelist", "--partition", "--account"} & set(flags)
+    assert not {"--exclude", "--partition", "--account"} & set(flags)
+    assert not any(a.startswith("--nodelist") for a in argv + plain)
 
 
-def test_the_node_with_the_most_idle_cpus_is_chosen():
-    # sinfo -n ... -h -o '%n %C' on IRB: a node per partition it is in
-    text = (
-        "irbccn16 15/41/0/56\nirbccn41 11/53/0/64\nirbccn42 40/24/0/64\n"
-        " 0/0/0/0\nirbccn16 15/41/0/56\n"
-    )
-    nodes = ("irbccn16", "irbccn41", "irbccn42")
+def test_a_profile_s_jobs_keep_off_every_other_node_of_its_partition(monkeypatch):
+    asked = []
 
-    assert freest(text, nodes) == "irbccn41"
-    assert freest("a 0/4/0/4\nb 0/4/0/4\n", ("b", "a")) == "b"  # a tie: first
-    assert freest("", nodes) is None
+    def answer(self, script):  # a node per line, again for each partition it is in
+        asked.append(script.strip())
+        return "node-c\nnode-a\nnode-b\nnode-c\nnode-d\n"
+
+    monkeypatch.setattr(Cluster, "shell", answer)
+
+    def others(*nodes, partition="spot"):
+        return Cluster(Profile("c", partition=partition, nodes=nodes)).other_nodes()
+
+    assert others("node-a", "node-b") == ["node-c", "node-d"]
+    assert asked == ["sinfo -h -N -p spot -o %N"]
+    assert others("node-a", "gone", partition=None) == ["node-b", "node-c", "node-d"]
+    assert others() == [] and len(asked) == 2  # no nodes named: any will do
+    with pytest.raises(RuntimeError, match="none of the nodes gone in partition spot"):
+        others("gone")
 
 
 def test_files_go_to_the_cluster_and_back_as_tar_over_one_call(tmp_path):

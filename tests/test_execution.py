@@ -5,8 +5,6 @@ from chemsampler.hub.client import HubModel
 from chemsampler.models.annotator import (
     QEDAnnotator,
 )
-from chemsampler.models.spec import AnnotatorSpec
-from chemsampler.optimize import hill_climb
 
 
 class RecordingExecutor(execution.LocalExecutor):
@@ -29,53 +27,6 @@ class RecordingExecutor(execution.LocalExecutor):
     def stage(self, label):
         self.label = label
         return super().stage(label)
-
-
-class Neighbours:
-    model_id = "sim"
-
-    def sample(self, seed_smiles):
-        return ["CCC"]
-
-
-class Generator:
-    model_id = "gen"
-
-    def sample(self, seed_smiles):
-        return ["CCN"]
-
-
-class Scores:
-    def __init__(self, scores):
-        self.scores = scores
-
-    def score(self, smiles_list):
-        return {s: self.scores[s] for s in smiles_list if s in self.scores}
-
-
-def test_each_step_of_a_round_reaches_the_executor_as_one_batch():
-    scores = {"CCO": 0.0, "CO": 0.0, "CCN": 1.0, "CCC": 2.0}
-    annotators = [
-        AnnotatorSpec("a", Scores(scores), cutoff=float("-inf"), direction="higher"),
-        AnnotatorSpec(
-            "b", Scores(scores), float("-inf"), "higher", priority="guard-rail"
-        ),
-    ]
-    recorder = RecordingExecutor()
-
-    with execution.use(recorder):
-        hill_climb(
-            [Generator(), Neighbours()],
-            annotators,
-            ["CCO", "CO"],
-            n_rounds=1,
-        )
-
-    assert recorder.batches == [
-        ("Round 0 · annotation", 4),  # 2 seeds x 2 annotators
-        ("Round 1 · sampling", 4),  # 2 seeds x 2 samplers
-        ("Round 1 · annotation", 4),
-    ]
 
 
 def test_hub_models_go_through_the_current_executor_rdkit_scores_do_not():

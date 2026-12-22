@@ -23,7 +23,7 @@ tool's own CLI rather than importing its Python classes directly.
 **This skill only guides the user through the chemsampler pipeline. It never
 makes a decision that belongs to the user.** Every choice that shapes a run —
 which annotators, cutoffs and directions; which one is primary; the seed; any
-Tanimoto constraint; which samplers; the number of rounds and tolerance;
+Tanimoto constraint; which samplers; the options of the search (step 8);
 whether to run at all; whether to run another round — is the user's.
 
 What the skill does:
@@ -107,11 +107,11 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    other annotator is a guard-rail (`chemsampler run` refuses two primaries). If
    the user has several objectives, help them pick the one to optimize and turn
    the others into guard-rails with a cutoff each. The primary's cutoff may be
-   left empty: it then has none, and the run maximises or minimises it (per its
-   direction) until a round stops improving or `--n-rounds` runs out. With a
-   cutoff, the run also stops as soon as the cutoff is met. Each round, the
-   winner is the best primary value among the candidates that pass every
-   guard-rail; a candidate that fails one is never eligible.
+   left empty: the run then maximises or minimises it (per its direction) for all its
+   rounds. With a cutoff, the run also stops at the end of the round in which a
+   candidate meets it. Either way it stops after `--max-stale-rounds` rounds without
+   improvement. Only candidates that pass every guard-rail become new seeds or can be
+   the best.
 
 4. **Seed compounds.** `run` needs at least one. Ask for SMILES. If the user
    names a compound instead of pasting a SMILES, look it up from an
@@ -119,9 +119,10 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    — never write a SMILES from memory (see `CLAUDE.md`) — and show the user
    what it resolved to so they can confirm it is the compound they meant. They
    go in the project's `input/input.csv` (header `smiles`, one SMILES per row).
-   They are named `s0`, `s1`, ... in order. Each is tried with every sampler, on its
-   own, so a round sends seeds x samplers jobs to the cluster; with `--local` the run
-   takes about as many times longer as there are seeds.
+   They are named `s0`, `s1`, ... in order, and seeds found by the run go on from there.
+   Round 1 sends inputs x samplers jobs to the cluster; each later round, `--new-seeds` x
+   samplers plus up to `--max-pairs` repeated ones, however many inputs there are. New
+   seeds are the best overall, so a weak input can drop out: `seeds.csv` shows it.
    `run --seed-smiles` gives a single seed instead of the file.
 
 5. **Tanimoto constraint (optional).** Ask
@@ -131,7 +132,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    bound it, change that row to
    `rdkit,tanimoto,,<cutoff>,<direction>,guard-rail` in `annotators.csv`
    (`higher` = stay at least this similar; `lower` = novelty-seeking, stay at
-   most this similar; `range` = both, e.g. `0.4-0.9`). It can also be a
+   most this similar; `range` = both). It can also be a
    primary (`lower` drives the search away from the seeds; `higher` cannot
    improve on a seed's 1.0). Run it through the feasibility check from step 2 — it's always
    `[0, 1]`.
@@ -168,7 +169,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
      latter keeps only small 60-100 Da ring fragments rather than rebuilding
      from the seed's scaffold) — scaffold-preserving generators may not be
      able to close a large gap.
-   - **A binding Tanimoto floor is set** (e.g. `>= 0.4`) → recommend against
+   - **A binding Tanimoto floor is set** (`higher`) → recommend against
      prioritizing generators likely to produce candidates below that floor,
      regardless of how large the annotator gap is — a candidate that fails
      the similarity gate is wasted no matter its score, so the floor takes
@@ -232,8 +233,16 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    apply any silently either: state the value that will be used, so it is
    visible and easy to change (step 10 shows them again in the final
    command):
-   - `--n-rounds` (default 5)
-   - `--tolerance` (default 0.0)
+   - `--n-rounds` (default 10): most rounds.
+   - `--new-seeds` (5): new seeds per round, over all inputs, each with every sampler.
+   - `--max-pairs` (50): most earlier seed-sampler pairs repeated per round. With 9
+     samplers and the defaults a round is up to 95 sampling jobs: say so, and suggest
+     smaller numbers for a first try (e.g. 3 rounds, 3 new seeds, 10 pairs).
+   - `--top-compounds` (3), `--max-attempts` (5): how a pair is rated, and how often it
+     may run.
+   - `--max-seed-tanimoto` (1, no limit): below 1, keeps near copies out of a round's new
+     seeds.
+   - `--max-stale-rounds` (3; 0 never stops) and `--tolerance` (0.0): when to give up.
    - Where the models run: by default as Slurm jobs on the profile `config.json`
      (in chemsampler's folder) names as `default`; `--hpc NAME` picks another; `--local`
      runs them on this machine, which is slow and only for small tests (see
@@ -268,25 +277,22 @@ When unsure whether something is the user's call, treat it as theirs and ask.
     with the same go-ahead, rather than a new `run`.
 
 11. **Report the result and check generator performance.** Don't just dump
-    `summary.csv`/`round<n>.csv` — interpret them into a short, structured
-    summary, e.g.:
-    - Total number of candidates generated (across all samplers, that round).
-    - Per sampler: how many candidates it contributed; for any sampler
-      that contributed 0 for a seed (`run --verbose` warns about it),
-      say so explicitly and explain why if known (e.g. a generator that
-      only accepts certain scaffold types, or the seed being outside its
-      working range) rather than silently omitting it.
-    - The best primary score achieved, plus that candidate's
-      `tanimoto_to_seed`, for each seed.
-    - Which sampler took the most wall-clock time, if that's visible
-      (e.g. from timing chemsampler itself logs, or from run duration) —
+    the CSVs — interpret them into a short, structured summary, e.g.:
+    - Why the run ended (its last lines say so), and how many candidates it found and
+      how many were new, per round (`summary.csv`).
+    - Per sampler, from `pairs.csv`: how many candidates it contributed and its best
+      ratings. Name any that was `empty` or `failed` for a seed, and explain why if known
+      (e.g. a generator that only accepts certain scaffold types, or the seed being
+      outside its working range) rather than silently omitting it.
+    - The best primary score achieved (`compounds.csv`, first row), that candidate's
+      `tanimoto`, and its lineage back to an input (`seeds.csv`).
+    - Which sampler took the most time (`seconds` in `pairs.csv`) —
       useful for the user to know which model is the bottleneck when
       iterating.
-    - A concrete recommendation: given the best candidate found, does it
-      make sense to run a second round using it as the new seed? (e.g.
-      "score improved but is still far from the cutoff — worth another
-      round" vs. "cutoff reached / no improvement — stop here"). This is a
-      suggestion; whether to run another round is the user's call.
+    - A concrete recommendation: is another run worth it, and with what (e.g. "still
+      improving when it reached its rounds, far from the cutoff — start one from the best
+      candidates, with more rounds" vs. "no improvement for 3 rounds — change the
+      samplers, or stop here")? This is a suggestion; it is the user's call.
 
     Point to the per-round CSVs for full detail rather than reproducing
     them wholesale in chat. Also close the loop on step 6's generator
@@ -298,9 +304,6 @@ When unsure whether something is the user's call, treat it as theirs and ask.
 
 ## Open questions (not yet resolved — do not guess)
 
-- **Patience-based stopping.** A possible alternative/complement to
-  `cutoff`: "stop if the value hasn't improved by X in the last N rounds."
-  Not designed; see session notes.
 - **Final skill location.** `.claude/skills/` (machine-local, gitignored)
   vs. the shared `ersilia-skills` repo — not decided.
 - **Annotator correlation.** Raised 2026-09-25: whether to estimate

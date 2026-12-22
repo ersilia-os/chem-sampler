@@ -23,7 +23,7 @@ def resume_cmd(path: str | None, run: str | None) -> None:
     from ...config import load_inputs
     from ...project import PROJECT_FILE, Project, locate_project
     from ...utils.logging import logger
-    from .run import execute
+    from .run import SETTINGS, execute
 
     try:
         root = locate_project(path)
@@ -61,6 +61,11 @@ def resume_cmd(path: str | None, run: str | None) -> None:
             raise ValueError(
                 f"{run_dir.name} was made by an older chemsampler, whose models ran "
                 "from clones and conda environments: start it again"
+            )
+        if any(name not in record["run"] for name in SETTINGS):
+            raise ValueError(
+                f"{run_dir.name} was made by an older chemsampler, before runs "
+                "rated seed-sampler pairs: start it again"
             )
         if "samplers" not in record:
             raise ValueError(

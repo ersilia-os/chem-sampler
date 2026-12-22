@@ -10,8 +10,7 @@ one (`chemsampler config --example` prints it).
 reaches the cluster only through `ssh` (leave it out where Slurm runs here):
 each job's files are copied to a folder of `work` and its results copied back,
 so a project and its results stay on this machine. `sif` and `work` are paths
-on the cluster. Each step of a round sends its jobs to the one of `nodes` with
-the most idle CPUs.
+on the cluster. Each job runs on whichever of `nodes` is free first.
 """
 
 from dataclasses import dataclass, field
@@ -74,8 +73,8 @@ class Profile:
     ssh: str | None = None
     account: str | None = None
     partition: str | None = None
-    #: The nodes a job may go to: each step of a round asks for the one with the
-    #: most idle CPUs (one node, never a list).
+    #: The nodes a job may go to: it starts on whichever is free first (every other
+    #: node of the partition is excluded). Empty: any node.
     nodes: tuple[str, ...] = ()
     cpus: int = 1
     mem: str | None = None

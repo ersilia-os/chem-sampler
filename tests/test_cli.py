@@ -1,4 +1,5 @@
 import csv
+import dataclasses
 import importlib.metadata
 import json
 import re
@@ -11,6 +12,7 @@ from click.testing import CliRunner
 from chemsampler import config, store
 from chemsampler.cli import cli
 from chemsampler.hub import catalog
+from chemsampler.settings import Settings
 
 from .conftest import make_image, make_project
 
@@ -103,7 +105,7 @@ def test_run_writes_results_and_merges_the_samplers_candidates(tmp_path):
     result = _run(root)
 
     assert result.exit_code == 0, result.output
-    assert "Best candidate" in result.output
+    assert "ended because a compound meets the cutoff (0)" in result.output
     assert (_run_dir(root) / "summary.csv").exists()
     round1 = pd.read_csv(_run_dir(root) / "round1.csv")
     assert round1["source"].tolist() == ["eos9taz|eos8nyg"]
@@ -222,32 +224,26 @@ def test_a_run_records_how_it_was_launched(tmp_path):
         "project": root.name,
         "chemsampler_version": importlib.metadata.version("chemsampler"),
         "seeds": {"s0": "CCO"},
-        "n_rounds": 1,
-        "tolerance": 0.1,
+        **dataclasses.asdict(Settings(n_rounds=1, tolerance=0.1)),
         "hpc": None,
         "verbose": False,
         "status": "finished",
     }
 
 
-def test_an_interrupted_run_keeps_its_record_with_the_partial_results(
-    tmp_path, monkeypatch
-):
-    from chemsampler import optimize
-
-    def interrupted(*args, **kwargs):
+def test_a_run_interrupted_before_any_round_keeps_its_record(tmp_path, monkeypatch):
+    def interrupted(self, smiles_list):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(optimize, "hill_climb", interrupted)
+    monkeypatch.setattr("chemsampler.models.annotator.QEDAnnotator.score", interrupted)
     root = _inputs(tmp_path)
 
     result = _run(root)
 
     assert result.exit_code == 0, result.output
-    assert "Partial results written" in result.output
-    saved = json.loads((_run_dir(root) / "inputs.json").read_text())
-    assert saved["run"]["status"] == "stopped"
-    assert (_run_dir(root) / "summary.csv").exists()
+    assert "Continue it with" in result.output
+    assert "results written" not in result.output
+    assert _record(root)["run"]["status"] == "stopped"
 
 
 #: CCN (45.1 Da), the fake models' only candidate, beats the seed CCO (46.1 Da),
@@ -317,17 +313,46 @@ def _script(monkeypatch, *steps):
     return steps
 
 
-def test_the_best_candidate_is_the_best_round_not_the_last_one(tmp_path, monkeypatch):
+def test_the_report_gives_the_best_compound_and_why_the_run_ended(
+    tmp_path, monkeypatch
+):
     # lower is better: round 1 improves on the seed (CCO), round 2 does not
     root = _generator_project(tmp_path, [MW_LOWER])
     _script(monkeypatch, "C", "CCCCCC")
 
-    result = _run(root, "--n-rounds", "2")
+    result = _run(root, *ONE_CALL, "--n-rounds", "2")
 
     assert result.exit_code == 0, result.output
-    assert "Best candidate from s0: C (round 1, score=16.043)" in result.output
-    assert "Round 1: 16.04  (new best)" in result.output
-    assert "Round 2: 86.18\n" in result.output
+    output = " ".join(result.output.split())
+    assert "Best compound: C (score=16.043, round 1, from s0 by eos9taz; input s0)" in (
+        output
+    )
+    assert "Round 1: 16.04 (new best) Round 2: 86.18 Total" in output
+    assert "The run ended because it reached its 2 round(s)." in output
+
+
+def test_run_help_shows_every_setting_with_its_default():
+    result = CliRunner().invoke(cli, ["run", "--help"], terminal_width=200)
+
+    lines = result.output.splitlines()
+    for field in dataclasses.fields(Settings):
+        option = f"--{field.name.replace('_', '-')} "
+        [line] = [line for line in lines if line.strip().startswith(option)]
+        assert line.endswith(f"[default: {field.default}]")
+
+
+def test_a_setting_out_of_range_is_refused_before_anything_runs(tmp_path):
+    root = _inputs(tmp_path)
+
+    result = _run(root, "--top-compounds", "0")
+
+    assert result.exit_code == 1
+    assert "top-compounds must be at least 1, got 0" in result.output
+    assert not list((root / "runs").iterdir())
+
+
+#: One new seed per round and nothing repeated: with one sampler, one call a round.
+ONE_CALL = ["--new-seeds", "1", "--max-pairs", "0"]
 
 
 def _generator_project(tmp_path, annotators=(MW_HIGHER,)):
@@ -337,7 +362,7 @@ def _generator_project(tmp_path, annotators=(MW_HIGHER,)):
 
 
 def _three_rounds(root):
-    return _run(root, "--n-rounds", "3")
+    return _run(root, *ONE_CALL, "--n-rounds", "3")
 
 
 def _resume(root, *args):
@@ -349,15 +374,17 @@ def _status(root):
 
 
 def _same_results(here, there):
-    """Two runs' folders hold the same tables, to the last digit."""
+    """Two runs' folders hold the same tables, to the last digit (but for times)."""
     names = sorted(p.name for p in here.glob("*.csv"))
     assert names == sorted(p.name for p in there.glob("*.csv"))
     for name in names:
-        pd.testing.assert_frame_equal(
-            pd.read_csv(here / name, float_precision="round_trip"),
-            pd.read_csv(there / name, float_precision="round_trip"),
-            check_exact=True,
+        one, other = (
+            pd.read_csv(folder / name, float_precision="round_trip").drop(
+                columns="seconds", errors="ignore"
+            )
+            for folder in (here, there)
         )
+        pd.testing.assert_frame_equal(one, other, check_exact=True)
 
 
 def test_a_stopped_run_resumes_to_what_an_uninterrupted_run_gives(
@@ -597,8 +624,6 @@ def test_all_seeds_share_each_round_and_tanimoto_looks_at_all_of_them(tmp_path):
     result = _run_from_csv(root)
 
     assert result.exit_code == 0, result.output
-    assert "Best candidate from s0" in result.output
-    assert "Best candidate from s1" in result.output
     assert _record(root)["run"]["seeds"] == {"s0": "CCO", "s1": "c1ccccc1"}
     folder = _run_dir(root)
     round0 = pd.read_csv(folder / "round0.csv")
@@ -610,22 +635,23 @@ def test_all_seeds_share_each_round_and_tanimoto_looks_at_all_of_them(tmp_path):
     assert round1["nearest_seed"].tolist() == ["s0", "s0"]
     assert round1["tanimoto"].tolist() == [round1["tanimoto_to_seed"][0]] * 2
     assert round1["tanimoto_to_seed"][1] == 0.0
-    assert set(pd.read_csv(folder / "summary.csv")["seed"]) == {"s0", "s1"}
+    assert pd.read_csv(folder / "summary.csv")["round"].tolist() == [0, 1]
 
 
 def test_a_run_of_two_seeds_resumes_in_the_round_it_was_in(tmp_path, monkeypatch):
     root = _generator_project(tmp_path)
     _seed(root, "smiles\nCCO\nCCN\n")
-    # round 1 for both seeds, then Ctrl-C on round 2's second seed
+    # round 1 for both inputs, then Ctrl-C on round 2's second new seed
     _script(monkeypatch, "CCCC", "CCCCC", "CCCCCC", KeyboardInterrupt())
 
-    stopped = _run_from_csv(root, "--n-rounds", "2")
+    two_seeds = ["--new-seeds", "2", "--max-pairs", "0"]
+    stopped = _run_from_csv(root, *two_seeds, "--n-rounds", "2")
 
     assert stopped.exit_code == 0, stopped.output
     assert f"Partial results written to {_run_dir(root)}" in stopped.output
     assert _status(root) == "stopped"
     summary = pd.read_csv(_run_dir(root) / "summary.csv")
-    assert summary["round"].tolist() == [0, 0, 1, 1]
+    assert summary["round"].tolist() == [0, 1]
     before = (_run_dir(root) / "round1.csv").read_text()
     calls = _script(monkeypatch, "CCCCCC", "CCCCCCC")
 
@@ -636,7 +662,7 @@ def test_a_run_of_two_seeds_resumes_in_the_round_it_was_in(tmp_path, monkeypatch
     assert _status(root) == "finished"
     assert (_run_dir(root) / "round1.csv").read_text() == before
     summary = pd.read_csv(_run_dir(root) / "summary.csv")
-    assert summary["seed"].tolist() == ["s0", "s1"] * 3
+    assert summary["seed"].tolist() == ["s0", "s1", "s3"]
 
 
 def test_resume_refuses_a_run_made_before_samplers(tmp_path):
@@ -657,7 +683,7 @@ def test_a_local_run_and_its_resume_say_that_they_may_be_slow(tmp_path, monkeypa
     root = _generator_project(tmp_path)
     _script(monkeypatch, "CCCC", KeyboardInterrupt())
 
-    stopped = _run(root, "--n-rounds", "2")
+    stopped = _run(root, *ONE_CALL, "--n-rounds", "2")
     _script(monkeypatch, "CCCCC")
     resumed = _resume(root)
 
@@ -680,6 +706,20 @@ def test_a_sampler_that_proposes_nothing_is_reported_only_with_verbose(
     assert quiet.exit_code == 0 and verbose.exit_code == 0, verbose.output
     assert "contributed 0" not in " ".join(quiet.output.split())
     assert "eos9taz on s0: contributed 0" in " ".join(verbose.output.split())
+
+
+def test_resume_refuses_a_run_made_before_pairs(tmp_path, monkeypatch):
+    root = _generator_project(tmp_path)
+    _script(monkeypatch, HEAVIER[0], KeyboardInterrupt())
+    _three_rounds(root)
+    record = _record(root)
+    del record["run"]["max_pairs"]
+    (_run_dir(root) / "inputs.json").write_text(json.dumps(record))
+
+    result = _resume(root)
+
+    assert result.exit_code == 1
+    assert "before runs rated seed-sampler pairs: start it again" in result.output
 
 
 def test_resume_refuses_a_run_that_climbed_its_seeds_in_turn(tmp_path):

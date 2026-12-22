@@ -103,8 +103,8 @@ class SlurmExecutor:
         self.cluster = cluster or Cluster(profile)
         #: Each Hub model's image record, by model id (see `prepare`).
         self.images: dict[str, dict] = {}
-        #: The node this step's jobs go to (see `stage`).
-        self._node: str | None = None
+        #: The nodes this step's jobs keep off (see `stage`); None: not known yet.
+        self._exclude: list[str] | None = None
         self.say = say
         self._lock = threading.Condition()
         self._jobs: list[Job] = []
@@ -159,7 +159,7 @@ class SlurmExecutor:
             self._number = self._number + 1 if number is None else number
             self._label, self._began, self._counts = label, time.monotonic(), None
             self._set_aside(stage_folder(self.run_dir, self._number, label))
-        self._node = self._pick_node()
+        self._exclude = self._other_nodes()
         yield
         jobs = self._stage_jobs()
         if jobs:
@@ -285,15 +285,14 @@ class SlurmExecutor:
         rest = Path(folder).relative_to(self.run_dir).as_posix()
         return self.there if rest == "." else posixpath.join(self.there, rest)
 
-    def _pick_node(self) -> str | None:
-        """The node for this step's jobs: the profile's with the most idle CPUs."""
-        nodes = self.profile.nodes
-        if not nodes:
-            return None
+    def _other_nodes(self) -> list[str]:
+        """The nodes to keep off, asked again at each step: a cluster can grow."""
         try:
-            return self.cluster.pick_node(nodes)
-        except RuntimeError:  # Slurm did not answer: the last choice is as good
-            return self._node or nodes[0]
+            return self.cluster.other_nodes()
+        except RuntimeError:
+            if self._exclude is None:  # without the list a job could run anywhere
+                raise
+            return self._exclude  # Slurm did not answer: the last step's
 
     def _new_job(self, model_id: str) -> Job:
         with self._lock:
@@ -309,7 +308,10 @@ class SlurmExecutor:
     def _run(self, job: Job) -> None:
         there = self._there(job.folder)
         self.cluster.send(job.folder, there)
-        argv = sbatch_argv(self.profile, job.model_id, job.name, there, self._node)
+        exclude = self._exclude
+        if exclude is None:  # a job outside any step
+            exclude = self._exclude = self._other_nodes()
+        argv = sbatch_argv(self.profile, job.model_id, job.name, there, exclude)
         [job.job_id] = self.cluster.submit([argv])
         with self._lock:
             self._jobs.append(job)

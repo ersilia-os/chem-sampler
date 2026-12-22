@@ -58,7 +58,7 @@ class FetchPlan:
 
 @dataclass(frozen=True)
 class Inputs:
-    """Everything `hill_climb` needs from the user, validated and built."""
+    """Everything `search` needs from the user, validated and built."""
 
     samplers: list[HubSampler]
     annotators: list[AnnotatorSpec]

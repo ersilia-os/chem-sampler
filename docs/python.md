@@ -1,60 +1,83 @@
-# How a run works, and the Python API
+# How a run chooses, and the Python API
 
 Samplers (generators and similarity models) propose molecules, and annotators
-score them. `hill_climb` alternates the two for every seed, promoting each seed's
-best candidate of a round to start its next one. Exactly one annotator is
-**primary** (optimized); every other one is a **guard-rail** (a candidate that does
-not satisfy it never wins). A lighter
+score them. `search` alternates the two, round by round. Exactly one annotator is
+**primary** (optimized); every other one is a **guard-rail** (a molecule that does
+not satisfy it never becomes a seed and is never the best). A lighter
 `annotate(smiles, annotators, seeds)` scores one molecule with no sampling or
 rounds, which is handy for checking a seed's baseline.
 
-## How a round picks its winners
+## What happens in a round
 
-For each seed, among its own candidates:
+1. **Sampling.** The round's seed-sampler pairs run. In round 1 these are all the inputs
+   with all the samplers.
+2. **Scoring.** Molecules that are any of the seeds (same InChIKey) are dropped, those
+   already scored keep their values, and the rest go to every annotator. A value that
+   cannot be computed is left empty; broken molecules (radicals, fragments) are scored
+   like any other.
+3. **Rating.** Each pair is rated by the mean primary score of its best `top_compounds`
+   molecules that satisfy every guard-rail, over all its attempts (of those there are,
+   if fewer).
+4. **Stopping**, see below.
+5. **Choosing the next round.**
+   - *New seeds:* the best `new_seeds` molecules of the whole run that satisfy the
+     guard-rails and were never a seed, whichever input they come from. One more similar
+     than `max_seed_tanimoto` to another chosen in the same round is skipped. Each goes to
+     every sampler.
+   - *Pairs to repeat:* the `max_pairs` best-rated of all the earlier pairs. All of them
+     compete by the scores they reached, so a good pair of an early round gives way to
+     better ones found later.
 
-1. Candidates that are one of the seeds (same InChIKey) are dropped. Every other one is
-   scored by every annotator. A value that cannot be computed is left empty; broken
-   molecules (radicals, fragments) are scored like any other.
-2. Candidates that fail any guard-rail are set aside; they can never win.
-3. Among the rest, the best primary value wins: the highest for `higher`, the
-   lowest for `lower`. A candidate with an empty value never wins.
-4. The winner becomes the seed's new best, and what its next round starts from, if
-   it beats the current best by more than `tolerance`.
+A pair is **not** repeated when its sampler is a similarity model, it has had its
+`max_attempts`, its last attempt gave nothing it had not given before, or it has no
+rating (it gave nothing, nothing satisfied the guard-rails, or its first job failed).
 
-A seed stops when a round does not improve it, when no candidate passes the
-guard-rails (the best stays the previous round's, or the seed), when the primary's
-cutoff is met, or after `n_rounds`; the others go on. A primary without a cutoff
-(empty in the CSV, `nan` in Python) is optimized until a round does not improve or
-the rounds run out. An infinite cutoff never stops a seed early either.
+## When it stops
+
+At the end of a round, when:
+
+- a molecule that satisfies the guard-rails meets the primary's cutoff (reaching it is
+  enough; an input that meets it does not count). Without a cutoff (empty in the CSV,
+  `nan` in Python), or with an infinite one, this never happens;
+- it was round `n_rounds`;
+- `max_stale_rounds` rounds in a row did not beat the best score by more than
+  `tolerance`. The score to beat starts as that of the best input that satisfies the
+  guard-rails; if none does, any molecule that does is an improvement;
+- there is no new seed and no pair to repeat.
 
 ## From Python
 
 ```python
 from chemsampler.config import load_inputs
-from chemsampler.optimize import hill_climb
+from chemsampler.search import search, write_result
+from chemsampler.settings import Settings
 
 # run from inside a project: its inputs, its seeds (input/input.csv) and the
 # store's models are found for you
 inputs = load_inputs()
-summary, candidates_by_round = hill_climb(
+result = search(
     inputs.samplers,
     inputs.annotators,
     inputs.seeds,
+    settings=Settings(n_rounds=3, new_seeds=3, max_pairs=10),
 )
+result.best        # the best molecule, or None if none beats the inputs
+result.compounds   # every molecule found, best first
+write_result(result, "somewhere")
 ```
 
-`summary` has one row per round and seed (`round`, `seed`, `smiles`, `score`,
-`is_new_best`). `candidates_by_round[n]` is round `n`'s table, as in its
-`round<n>.csv` (see the README): one row per seed and candidate, seed by seed, best
-first. Seeds are one SMILES or a list, named `s0`, `s1`, ... in order.
+`Settings` holds the numbers above, with the defaults of `chemsampler run`. `result` has
+the tables a run writes (see the README): `summary`, `compounds`, `seeds`, `pairs` and
+`rounds[n]`, and `stopped`, why it ended. Seeds are one SMILES or a list, named `s0`,
+`s1`, ... in order.
 
-To limit similarity to the seeds, add a Tanimoto annotator, e.g.
-`AnnotatorSpec("tanimoto", TanimotoAnnotator(), 0.4, "higher", priority="guard-rail")`
-(from `chemsampler.models.annotator`); `hill_climb` compares candidates with all the
-seeds and takes the highest value. `"lower"` pushes toward novelty instead. RDKit
-annotators are computed with chemsampler's own RDKit, in this process.
+To limit similarity to the inputs, add a Tanimoto annotator, e.g.
+`AnnotatorSpec("tanimoto", TanimotoAnnotator(), 0.8, "lower", priority="guard-rail")`
+(from `chemsampler.models.annotator`); `search` compares molecules with all the inputs,
+not with later seeds, and takes the highest value. RDKit annotators are computed with
+chemsampler's own RDKit, in this process.
 
-`hill_climb` takes one sampler or a list, e.g.
+`search` takes one sampler or a list, e.g.
 `[HubSampler("eos9p57", "v1"), HubSampler("eos1bgt", "v1")]` (from
 `chemsampler.models.sampler`). `load_inputs` refuses a model the catalog does not
 know or labels for another role; samplers built by hand are not checked.

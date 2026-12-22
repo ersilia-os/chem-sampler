@@ -6,9 +6,10 @@ catalog says which kind each model is.
 """
 
 import time
+from dataclasses import dataclass
 
 from .. import execution
-from ..hub.client import HubModel
+from ..hub.client import SIMILARITY_MODEL_IDS, HubModel, ModelFailed
 from ..utils.logging import logger
 from ._smiles import candidates_from_output
 
@@ -35,6 +36,9 @@ class HubSampler:
 
     def __init__(self, model_id: str, version: str):
         self.model_id = model_id
+        #: False for a similarity model: it always finds the same neighbours, so
+        #: running it again on a seed is pointless.
+        self.repeatable = model_id not in SIMILARITY_MODEL_IDS
         self._hub_model = HubModel(model_id, version)
 
     def sample(self, smiles: str) -> list[str]:
@@ -60,9 +64,23 @@ class HubSampler:
         return self._hub_model.elapsed
 
 
+@dataclass(frozen=True)
+class Sampled:
+    """What one call of a sampler on one seed gave."""
+
+    seed: str
+    sampler: str
+    #: What it proposed, without the seed: empty if nothing, or if it failed.
+    smiles: list[str]
+    #: How long the model ran, in seconds.
+    seconds: float | None
+    #: Why the call failed, if it did.
+    error: str | None = None
+
+
 class SamplerPool:
     """
-    The samplers of a run: each works on every seed's molecule, one call a pair.
+    The samplers of a run, called on many seeds at once.
 
     Parameters
     ----------
@@ -72,40 +90,40 @@ class SamplerPool:
     """
 
     def __init__(self, samplers: list):
-        self.samplers = list(samplers)
+        self.samplers = {sampler.model_id: sampler for sampler in samplers}
+        if len(self.samplers) != len(samplers):
+            raise ValueError("samplers must have unique model_id values")
 
-    def sample(self, molecules: dict[str, str]) -> dict[str, dict[str, list[str]]]:
+    def sample(self, calls: list[tuple[str, str, str]]) -> list[Sampled]:
         """
-        Run every sampler on every molecule, side by side on a cluster.
+        Run each call: side by side on a cluster, one after another here.
+
+        A model that fails does not stop the others: its `Sampled` says why.
 
         Parameters
         ----------
-        molecules : dict[str, str]
-            The SMILES to start from, by seed id: each seed's current molecule.
+        calls : list[tuple[str, str, str]]
+            The seed's id, its SMILES, and the sampler's model id.
 
         Returns
         -------
-        dict[str, dict[str, list[str]]]
-            What each sampler proposed, by seed id and then model id.
+        list[Sampled]
+            One per call, in order.
         """
-        pairs = [(seed, s) for seed in molecules for s in self.samplers]
-        found = execution.current().map(
-            lambda pair: self._sample_one(*pair, molecules[pair[0]]), pairs
-        )
-        by_seed = {seed: {} for seed in molecules}
-        for (seed, sampler), result in zip(pairs, found):
-            by_seed[seed][sampler.model_id] = result
-        return by_seed
+        return execution.current().map(lambda call: self._sample_one(*call), calls)
 
-    @staticmethod
-    def _sample_one(seed: str, sampler, smiles: str) -> list[str]:
+    def _sample_one(self, seed: str, smiles: str, model_id: str) -> Sampled:
+        sampler = self.samplers[model_id]
         start = time.monotonic()
         with execution.for_seed(seed):
-            result = sampler.sample(smiles)
-            name = execution.call_name(sampler.model_id)
+            name = execution.call_name(model_id)
+            try:
+                found = sampler.sample(smiles)
+            except ModelFailed as e:
+                return Sampled(seed, model_id, [], None, str(e))
         # the model's own run time when it reports one: on a cluster the call
         # also waits in the queue
         elapsed = getattr(sampler, "elapsed", None) or time.monotonic() - start
-        log = logger.info if result else logger.warning
-        log(f"{name}: contributed {len(result)} candidates ({elapsed:.1f}s)")
-        return result
+        log = logger.info if found else logger.warning
+        log(f"{name}: contributed {len(found)} candidates ({elapsed:.1f}s)")
+        return Sampled(seed, model_id, found, elapsed)

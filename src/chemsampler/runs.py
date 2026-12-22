@@ -2,7 +2,7 @@
 
 `chemsampler run` makes the folder before the first round, with a copy of the
 inputs and an `inputs.json` of the options. Every round's table, of all the seeds,
-is saved there as soon as it is made (see `hill_climb`'s `checkpoint`), so a run
+is saved there as soon as it is made (see `search`'s `checkpoint`), so a run
 stopped in any way, even killed, continues with `chemsampler resume` from what is
 there.
 """

@@ -84,7 +84,7 @@ Each profile:
 | `account` | `--account` for every job. |
 | `partition` | `--partition` for every job. |
 | `qos` | `--qos` for every job. |
-| `nodes` | The nodes jobs may go to. Each step of a round asks Slurm (`sinfo`) which has the most idle CPUs and sends all its jobs there, as `--nodelist` with one node. Without `nodes`, Slurm places the jobs. |
+| `nodes` | The nodes jobs may go to, all in `partition`. Each job starts on whichever is free first: every other node of the partition is excluded (`--exclude`), from the list Slurm gives (`sinfo`) at the start of each step. If Slurm does not give it, no job is sent. Without `nodes`, a job can run on any node. |
 | `cpus` | `--cpus-per-task` (default 1). The thread limits of the job (`OMP_NUM_THREADS` and others) follow it. |
 | `mem`, `time` | `--mem` and `--time`, as Slurm takes them (`"8G"`, `"01:00:00"`). |
 | `models` | Resources per model, e.g. `{"eos8nyg": {"mem": "16G", "cpus": 4}}`. |
@@ -129,7 +129,7 @@ image), and passes the job's CPUs in as `OMP_NUM_THREADS`, `MKL_NUM_THREADS` and
 ## What a run leaves in its folder
 
 Besides the usual `inputs.json` (whose `run` entry names the profile, and whose
-`images` entry each image's release and sha256), `summary.csv` and `round<n>.csv`, a
+`images` entry each image's release and sha256) and the tables (see the README), a
 cluster run writes:
 
 - `jobs.json`: every job, with its step, seed, model, Slurm id, state, node, submit,
@@ -149,9 +149,11 @@ copy and submission is one `ssh` call; at most four run at once. An `ssh`
 Every round is saved as soon as it is ranked, so a stopped run is never lost:
 `chemsampler resume` continues it (see below).
 
-- **A job fails** (an error, a time limit, out of memory): the run stops. The other
-  jobs of the step are cancelled, the error names the model, the seed and the end of its
-  `slurm.err`, and the finished rounds are written.
+- **A sampler's job fails** (an error, a time limit, out of memory): it is reported, with
+  the model, the seed and the end of its `slurm.err`, and the run goes on without it
+  (`failed` in `pairs.csv`). If every sampler job of a round fails, the run stops.
+- **An annotator's job fails**: the run stops, since the round cannot be ranked. The other
+  jobs of the step are cancelled and the finished rounds are written.
 - **Ctrl-C** (or SIGTERM): every job of the run Slurm still has pending or running
   is cancelled (`scancel`), and the finished rounds are written.
 - **Preemption**: jobs are submitted with `--requeue`. A preempted job goes back
@@ -162,8 +164,8 @@ Every round is saved as soon as it is ranked, so a stopped run is never lost:
   `screen`. If it happens anyway, `resume` cancels what the run left on the
   cluster before going on.
 - **The connection drops** (VPN, ssh or Slurm down): the run stops after 3
-  minutes of failed checks, and a job Slurm has not known for 10 minutes counts
-  as lost. `resume` continues it once the cluster answers again.
+  minutes of failed checks; `resume` continues it once the cluster answers again. A
+  job Slurm has not known for 10 minutes counts as failed.
 
 ## Resuming a run
 
@@ -172,7 +174,7 @@ or its id, `a3f9c2`) continues a run with the
 inputs and options it started with, including its profile:
 
 - The rounds it finished are read back from their `round<n>.csv`; no job is sent
-  for them, and every choice that followed them (winners, stages, steps) comes out
+  for them, and every choice that followed them (new seeds, repeated pairs) comes out
   as before.
 - The round it was in is run again whole. Its old job folders move to
   `jobs/stopped/attempt<n>/`, and `jobs.json` keeps every attempt's jobs.
