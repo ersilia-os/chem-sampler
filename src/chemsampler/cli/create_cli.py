@@ -17,7 +17,7 @@ _EPILOG = """\b
 Typical use:
   chemsampler init my-run && cd my-run
   (edit input/: seeds.csv, samplers.csv and annotators.csv)
-  chemsampler fetch          (asks, then downloads the images input/*.csv lists)
+  chemsampler fetch          (downloads the models that input/*.csv lists)
   chemsampler run"""
 
 

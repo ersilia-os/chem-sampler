@@ -219,15 +219,14 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    newer than the catalog) or is labelled for another role is refused with a
    message; relay it and let the user decide. If the user says a model should be
    there, suggest `chemsampler catalog --update`, which refreshes the catalog from the Hub.
-   `chemsampler fetch <ID@v1 ...>` (the samplers and the Hub annotators, each
-   with its major version, always required; `mw`, `qed` and `tanimoto` need
-   nothing) writes `samplers.csv` as `model,version` and
-   downloads the models' SIF images (on the cluster by default, `--local` here);
-   it asks before it replaces that list (`-f` does not ask), and leaves
-   `annotators.csv` to be written from step 1, with each Hub annotator's
-   `version` (`v1`; empty for rdkit rows). Plain `chemsampler fetch` fetches
-   everything the CSVs list, after asking. An image `models-sif` has rebuilt
-   since is reported, and replaced only with `-f`.
+   Write `samplers.csv` (`model,version`) and `annotators.csv` (from step 1),
+   each Hub model with its major version (`v1`, always required; empty for rdkit
+   rows). Then `chemsampler fetch` downloads the SIF images of every Hub model
+   they list (to the cluster by default, `--local` here), without asking: it
+   says what is there and how much it will download, and never changes the CSVs.
+   `chemsampler fetch <ID@v1 ...>` downloads only those models, with no project
+   needed. An image `models-sif` has rebuilt since is reported, and replaced only
+   with `-f`.
 
 8. **Remaining knobs.** Don't interrogate the user about each one, but don't
    apply any silently either: state the value that will be used, so it is

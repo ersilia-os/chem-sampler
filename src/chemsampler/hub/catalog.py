@@ -389,13 +389,9 @@ def validate_models(
         raise ValueError("these models cannot be used:\n  - " + "\n  - ".join(problems))
 
 
-def sort_by_role(
-    model_ids: Sequence[str],
-    *,
-    catalog: Catalog | None = None,
-) -> dict[str, list[str]]:
+def check_known(model_ids: Sequence[str], *, catalog: Catalog | None = None) -> None:
     """
-    Sort model ids by the role the catalog gives each one: one set for a run.
+    Check that chemsampler can use these models, as a sampler or an annotator.
 
     Parameters
     ----------
@@ -404,22 +400,14 @@ def sort_by_role(
     catalog : Catalog, optional
         Defaults to the catalog file shipped with the package.
 
-    Returns
-    -------
-    dict[str, list[str]]
-        Ids by role (`samplers`, `annotators`), in the order given. The
-        annotators may be none: `annotators.csv` names them, and the RDKit ones
-        need nothing fetched.
-
     Raises
     ------
     ValueError
-        Listing every problem: an id not in the catalog, a similarity model
-        chemsampler does not support, or no sampler.
+        Listing every id that is not in the catalog, or is a similarity model
+        chemsampler does not support.
     """
     catalog = catalog or read_catalog()
     known = catalog.by_id()
-    roles = {role: [] for role in ROLES}
     problems = []
     for model_id in model_ids:
         if model_id not in known:
@@ -430,10 +418,5 @@ def sort_by_role(
             )
         elif not known[model_id].supported:
             problems.append(not_allowed_similarity_message(model_id))
-        else:
-            roles[known[model_id].role].append(model_id)
-    if not roles["samplers"]:
-        problems.append("no sampler (generator or similarity model): name at least one")
     if problems:
         raise ValueError("cannot fetch these models:\n  - " + "\n  - ".join(problems))
-    return roles

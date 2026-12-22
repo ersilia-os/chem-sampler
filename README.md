@@ -71,13 +71,11 @@ and `path_to_envs`) is refused with what to change.
 
 Every model is used at a **major version** (`v1`), given next to it in
 `input/*.csv` and required everywhere: models run from Ersilia's SIF images, one
-per model and major version (`models-sif` in S3). `chemsampler fetch ID@v1 [ID@v1
-...]` (spaces or commas) tells samplers and annotators apart by itself, and needs
-at least one sampler. It sets `input/samplers.csv` to those ids and their
-versions, asking before it changes it (`-f`: without asking); `annotators.csv`
-stays yours (its versions are the ones fetched), and fetch says where it disagrees
-with the ids. Without ids, it lists every model `input/*.csv` names and fetches them
-once you agree. Either way it is safe to repeat:
+per model and major version (`models-sif` in S3). `chemsampler fetch`
+downloads every model the project's `input/*.csv` names; `chemsampler fetch ID@v1
+[ID@v1 ...]` (spaces or commas) downloads those instead, from any folder. It says
+what is there and what it will download, never changes `input/*.csv`, and is safe to
+repeat:
 
 - By default the images are downloaded on the cluster, one job per image, into
   the profile's `sif` folder; with `--local`, into `$CHEMSAMPLER_HOME/sif` here.
@@ -192,7 +190,7 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 |---|---|
 | `chemsampler init` | Create a project to start an analysis, with its compounds, samplers and annotators (`--from`: copied from another project). |
 | `chemsampler config` | Show, create or check the settings for running models, on this machine or on a cluster (HPC): `--check` checks a cluster over ssh (`--job`: with a short job too; `--local`: this machine instead), `--new` writes a first one to edit. |
-| `chemsampler fetch` | Download the models' SIF images, on the cluster by default or `--local` (asks first). |
+| `chemsampler fetch` | Download the models an analysis needs, to the cluster (HPC) or to this machine (`--local`). Never edits `input/*.csv`. |
 | `chemsampler run` | Look for better molecules than the seeds, round by round. |
 | `chemsampler resume` | Continue a stopped run from the rounds it finished. |
 | `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation; models run on this machine. |
@@ -200,9 +198,9 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 | `chemsampler remove` | Delete fetched images (on the cluster, or `--local`): `remove ID[@v1] ...`, or `--unused` for all the project does not name at its version. Asks first; never edits `input/*.csv`. |
 
 ```bash
-chemsampler fetch eos9p57@v1,eos8nyg@v1 -f      # set the project's samplers and fetch them
-chemsampler fetch --local                        # what input/*.csv lists, into this machine
-chemsampler fetch                                # everything input/*.csv lists, after asking
+chemsampler fetch                                # everything input/*.csv lists, to the cluster
+chemsampler fetch --local                        # the same, to this machine
+chemsampler fetch eos9p57@v1,eos4zfy@v1          # these models, no project needed
 chemsampler run -p my-run                        # from outside the project, on the default cluster
 chemsampler run --seed-smiles "CCO"              # one seed instead of input/seeds.csv
 chemsampler run --hpc othercluster              # another profile of config.json

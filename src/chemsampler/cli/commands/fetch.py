@@ -1,11 +1,10 @@
-import dataclasses
 import datetime
 import sys
 
 import click
 
 from ..create_cli import chemsampler_cli
-from ..options import confirm, mode_options, project_option, resolve_mode, split_ids
+from ..options import image_options, project_option, resolve_mode, split_ids
 
 
 def _pinned(name: str) -> tuple[str, str]:
@@ -16,74 +15,59 @@ def _pinned(name: str) -> tuple[str, str]:
     return model_id, check_version(model_id, version or None)
 
 
-def _listed(path) -> list[tuple[str, str]] | None:
-    """The (model, version) rows of samplers.csv (none when missing), or None if
-    it is not one."""
-    import csv
+def _wanted(names: list[str]) -> dict[str, str]:
+    """`eos9p57@v1 ...` as model -> version, one version per model."""
+    from ...hub.catalog import check_known
+    from ...models.annotator import RDKIT_ANNOTATORS
 
-    try:
-        with open(path, newline="") as f:
-            rows = [r for r in csv.reader(f) if any(c.strip() for c in r)]
-    except FileNotFoundError:
-        return []
-    if not rows or [c.strip() for c in rows[0]] != ["model", "version"]:
-        return None
-    return [tuple(c.strip() for c in r) for r in rows[1:]]
+    in_house = [n for n in names if n.partition("@")[0] in (*RDKIT_ANNOTATORS, "rdkit")]
+    if in_house:
+        raise ValueError(
+            f"{', '.join(in_house)}: nothing to fetch; mw, qed and tanimoto are "
+            "computed by chemsampler itself"
+        )
+    versions = {}
+    for model_id, version in map(_pinned, names):
+        if versions.setdefault(model_id, version) != version:
+            raise ValueError(
+                f"{model_id} is named at two versions: fetch them one at a time"
+            )
+    check_known(list(versions))
+    return versions
 
 
-@chemsampler_cli.command("fetch", short_help="Download the models' SIF images.")
+@chemsampler_cli.command(
+    "fetch",
+    short_help="Download the models an analysis needs, to the cluster (HPC) or to "
+    "this machine.",
+)
 @project_option
-@mode_options
+@image_options
 @click.option(
     "-f",
     "--force",
     is_flag=True,
     default=False,
-    help=(
-        "Do not ask: replace the project's samplers, or fetch all it lists; "
-        "and download again an image models-sif has rebuilt since."
-    ),
+    help="Download again the images that were rebuilt since they were fetched.",
 )
 @click.argument("ids", nargs=-1)
 def fetch_cmd(
     path: str | None, hpc: str | None, local: bool, force: bool, ids: tuple[str, ...]
 ) -> None:
-    """Fetch these models' images, ID@v1 (default: all input/*.csv lists, asking)."""
+    """Download the models named, ID@v1 (default: all that input/*.csv lists)."""
     from ...config import plan_fetch
-    from ...hub.catalog import sort_by_role
     from ...hub.sif import check_version
-    from ...models.annotator import RDKIT_ANNOTATORS
-    from ...project import PROJECT_FILE, Project, locate_project
+    from ...project import PROJECT_FILE, locate_project
 
     try:
         names = split_ids(ids)
-        in_house = [
-            n for n in names if n.partition("@")[0] in (*RDKIT_ANNOTATORS, "rdkit")
-        ]
-        if in_house:
-            raise ValueError(
-                f"{', '.join(in_house)}: nothing to fetch; mw, qed and tanimoto are "
-                "computed by chemsampler itself"
-            )
-        pinned = dict(_pinned(name) for name in names)
-        root = locate_project(path)
-        config = str(root / PROJECT_FILE)
-        if pinned:
-            roles = sort_by_role(list(pinned))
-            wanted = [(m, pinned[m]) for m in roles["samplers"]]
-            _write_samplers(Project.load(root).input / "samplers.csv", wanted, force)
-            plan = _named(plan_fetch(config), roles, pinned)
+        if names:  # no project needed
+            versions = _wanted(names)
         else:
-            plan = plan_fetch(config)
-            click.echo(f"input/*.csv list: {_what(plan)}")
-            if not force and not confirm(
-                "Fetch these?",
-                "fetch would fetch everything listed above; run it with -f to "
-                "fetch without asking",
-            ):
-                click.echo("Nothing fetched.")
-                sys.exit(0)
-        versions = {m: check_version(m, plan.versions.get(m)) for m in plan.model_ids}
+            plan = plan_fetch(str(locate_project(path) / PROJECT_FILE))
+            versions = {
+                m: check_version(m, plan.versions.get(m)) for m in plan.model_ids
+            }
         hpc = resolve_mode(hpc, local)
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
@@ -125,8 +109,8 @@ def _fetch_here(versions: dict, force: bool):
     from ...hub.sif import fetch_images
 
     folder = store.local_sif()
-    click.echo(f"Fetching {len(versions)} image(s) here, into {folder}")
-    return fetch_images(versions, folder, force=force)
+    click.echo(f"{_count(versions)} for this machine, into {folder}")
+    return fetch_images(versions, folder, force=force, tell=click.echo)
 
 
 def _fetch_there(name: str, versions: dict, force: bool):
@@ -163,76 +147,23 @@ def _fetch_there(name: str, versions: dict, force: bool):
             + "\n  - ".join(problems)
         )
     click.echo(
-        f"Fetching {len(versions)} image(s) on the cluster of profile {name!r}, "
-        f"into {profile.sif}; one job per image to download"
+        f"{_count(versions)} for the cluster of profile {name!r}, into {profile.sif}"
     )
     images = ClusterImages(executor.cluster, profile.sif)
     with executor, executor.stage("fetch"):
         fetched = fetch_images(
-            versions, images, run=executor.run_script, map_=executor.map, force=force
+            versions,
+            images,
+            run=executor.run_script,
+            map_=executor.map,
+            force=force,
+            tell=click.echo,
         )
     executor.clean_up()
     return fetched
 
 
-def _what(plan) -> str:
-    """'2 model(s): eos9taz v1, eos8nyg v1'."""
-    models = [f"{m} {plan.versions.get(m, '?')}" for m in plan.model_ids]
-    return f"{len(models)} model(s): {', '.join(models)}" if models else "no model"
-
-
-def _write_samplers(path, wanted: list[tuple[str, str]], force: bool) -> None:
-    """Set samplers.csv to these models, asking before a change."""
-    before = _listed(path)
-    if before == wanted:
-        return
-    was = "not a list" if before is None else _shown(before) or "none"
-    click.echo(f"{path.name}: {was} -> {_shown(wanted)}")
-    if not force and not confirm(
-        "Replace?",
-        "fetch would replace the list above; run it with -f to replace it "
-        "without asking",
-    ):
-        click.echo("Left the list as it was; nothing fetched.")
-        sys.exit(0)
-    path.write_text("model,version\n" + "".join(f"{m},{v}\n" for m, v in wanted))
-
-
-def _shown(pairs) -> str:
-    return ", ".join(f"{m} {v}" for m, v in pairs)
-
-
-def _named(plan, roles: dict, pinned: dict):
-    """
-    Fetch the models named, and say where they and annotators.csv disagree. An
-    annotator is fetched at the version annotators.csv gives it, if it has a row.
-    """
-    samplers, named = roles["samplers"], roles["annotators"]
-    listed = [m for m in plan.model_ids if m not in samplers]  # annotators.csv
-    versions = dict(plan.versions)
-    for model_id in named:
-        if model_id in listed:
-            version = pinned[model_id]
-            if version != versions[model_id]:
-                click.secho(
-                    f"input/annotators.csv lists {model_id} at {versions[model_id]}, "
-                    f"not {version}: fetching {versions[model_id]}; change its row "
-                    f"to use {version}.",
-                    fg="yellow",
-                )
-            continue
-        versions[model_id] = pinned[model_id]
-        click.secho(
-            f"{model_id} is not in input/annotators.csv: add a row with its version "
-            f"({versions[model_id]}), cutoff, direction and priority before "
-            "`chemsampler run`.",
-            fg="yellow",
-        )
-    for model_id in listed:
-        if model_id not in named:
-            click.secho(
-                f"input/annotators.csv also lists {model_id}, which you did not "
-                "name: it is not fetched; name it too, or remove its row.",
-                fg="yellow",
-            )
-    return dataclasses.replace(plan, model_ids=(*samplers, *named), versions=versions)
+def _count(versions: dict) -> str:
+    """'2 model(s) (eos9taz v1, eos8nyg v1)'."""
+    listed = ", ".join(f"{m} {v}" for m, v in versions.items())
+    return f"{len(versions)} model(s) ({listed})"

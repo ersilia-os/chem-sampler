@@ -150,8 +150,8 @@ def _show_images(fetched: dict, role, config, hpc) -> None:
         click.echo(f"{len(rows)} image(s); {total / 1e9:.1f} GB in the folder.")
     else:
         click.echo(
-            "No images here yet. Run `chemsampler fetch` in a project to get some, "
-            "or `chemsampler catalog --hub` to see what exists."
+            "No images here yet. Run `chemsampler fetch` in a project, or `chemsampler "
+            "fetch ID@v1`; `chemsampler catalog --hub` shows what exists."
         )
     if missing:
         fetch = "chemsampler fetch" + (" --local" if hpc is None else f" --hpc {hpc}")

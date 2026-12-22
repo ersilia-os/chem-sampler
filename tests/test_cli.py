@@ -1159,7 +1159,7 @@ def fetched(monkeypatch):
     seen = {"status": {}}
 
     def fake_fetch_images(versions, folder, *, force=False, **kwargs):
-        seen.update(versions=dict(versions), folder=Path(folder), force=force, **kwargs)
+        seen.update(versions=dict(versions), folder=Path(folder), force=force)
         return [
             sif.Fetched(m, v, seen["status"].get(m, "downloaded"), "v1.0.3")
             for m, v in versions.items()
@@ -1193,29 +1193,19 @@ def test_fetch_goes_to_the_cluster_by_default(tmp_path, fetched):
     assert "or pass --local" in result.output and "versions" not in fetched
 
 
-def test_plain_fetch_asks_before_fetching_everything_listed(
-    tmp_path, fetched, monkeypatch
-):
+def test_plain_fetch_gets_everything_listed_without_asking(tmp_path, fetched):
     root = _inputs(
         tmp_path,
         [QED, ["rdkit", "tanimoto", "", "0.4", "higher", "guard-rail"]],
         version="v1",
     )
 
-    no = _fetch_ids(
-        root, "--local", can_ask=True, answer="n\n", monkeypatch=monkeypatch
-    )
-    nobody = _fetch_ids(root, "--local", monkeypatch=monkeypatch)
-    yes = _fetch_ids(
-        root, "--local", can_ask=True, answer="y\n", monkeypatch=monkeypatch
-    )
+    result = _fetch_ids(root, "--local")
 
-    listed = "2 model(s): eos9taz v1, eos8nyg v1"
-    assert no.exit_code == 0 and f"input/*.csv list: {listed}" in no.output
-    assert "Fetch these? [y/N]: n" in no.output and "Nothing fetched." in no.output
-    assert nobody.exit_code == 1 and "run it with -f" in nobody.output
-    assert yes.exit_code == 0, yes.output
+    assert result.exit_code == 0, result.output
+    assert "2 model(s) (eos9taz v1, eos8nyg v1) for this machine" in result.output
     assert fetched["versions"] == {"eos9taz": "v1", "eos8nyg": "v1"}
+    assert fetched["force"] is False  # only -f replaces rebuilt images
 
 
 def test_fetch_refuses_versions_that_are_not_a_major_one(tmp_path, fetched):
@@ -1259,103 +1249,81 @@ def test_fetch_says_which_images_failed_or_are_older(tmp_path, fetched):
 # --- fetch with model ids ----------------------------------------------------------
 
 
-def _fetch_ids(root, *args, can_ask=False, answer=None, monkeypatch=None):
-    if monkeypatch is not None:
-        from chemsampler.cli import options
-
-        monkeypatch.setattr(options, "can_ask", lambda: can_ask)
-    return CliRunner().invoke(cli, ["fetch", "-p", str(root), *args], input=answer)
+def _fetch_ids(root, *args):
+    return CliRunner().invoke(cli, ["fetch", "-p", str(root), *args])
 
 
-def _ids(root):
-    """The `model version` rows of samplers.csv."""
-    lines = (root / "input" / "samplers.csv").read_text().split()
-    assert lines[0] == "model,version"
-    return [line.replace(",", " ") for line in lines[1:]]
+def test_fetch_ids_gets_those_models_and_leaves_the_project_alone(tmp_path, fetched):
+    root = _inputs(tmp_path, version="v1")
+    before = {p.name: p.read_text() for p in (root / "input").iterdir()}
+
+    several = _fetch_ids(root, "eos9p57@v1,eos1bgt@v1", "eos4zfy@v2", "--local")
+
+    assert several.exit_code == 0, several.output
+    assert fetched["versions"] == {"eos9p57": "v1", "eos1bgt": "v1", "eos4zfy": "v2"}
+    assert {p.name: p.read_text() for p in (root / "input").iterdir()} == before
 
 
-def test_fetch_ids_tells_samplers_from_annotators_and_writes_the_list(
-    tmp_path, fetched
-):
-    root = _inputs(
-        tmp_path,
-        [QED, ["ersilia", "eos4zfy", "v1", "0.5", "higher", "guard-rail"]],
-        version="v1",
-    )
+def test_fetch_ids_needs_no_project_nor_a_sampler(tmp_path, monkeypatch, fetched):
+    monkeypatch.chdir(tmp_path)
 
-    result = _fetch_ids(root, "eos9p57@v1,eos1bgt@v1", "eos4zfy@v2", "--local", "-f")
+    result = CliRunner().invoke(cli, ["fetch", "eos4zfy@v1", "--local"])
 
     assert result.exit_code == 0, result.output
-    assert _ids(root) == ["eos9p57 v1", "eos1bgt v1"]
-    # the annotator at the version annotators.csv gives it, and a note says so
-    assert fetched["versions"] == {"eos9p57": "v1", "eos1bgt": "v1", "eos4zfy": "v1"}
-    assert "lists eos4zfy at v1, not v2" in result.output
+    assert fetched["versions"] == {"eos4zfy": "v1"}
 
 
 @pytest.mark.parametrize(
     "ids, message",
     [
         (["eos9p57@v1", "eos0xxx@v1"], "eos0xxx is not a sampler or an annotator"),
-        (["eos4zfy@v1"], "no sampler"),
+        (["eos9p57@v1", "eos9p57@v2"], "eos9p57 is named at two versions"),
         (["eos9p57@v1", "eos1d7r@v1"], "not meant to be used in chemsampler"),
     ],
 )
-def test_fetch_ids_that_cannot_make_a_run_are_refused(tmp_path, fetched, ids, message):
+def test_fetch_refuses_ids_it_cannot_use(tmp_path, fetched, ids, message):
     root = _inputs(tmp_path, version="v1")
-    before = (root / "input" / "samplers.csv").read_text()
 
-    result = _fetch_ids(root, *ids, "--local", "-f")
+    result = _fetch_ids(root, *ids, "--local")
 
     assert result.exit_code == 1
     assert message in result.output
     assert "versions" not in fetched
-    assert (root / "input" / "samplers.csv").read_text() == before
 
 
-def test_fetch_asks_before_replacing_a_list(tmp_path, fetched, monkeypatch):
-    root = _inputs(tmp_path, version="v1")
-    ids = ("eos9p57@v1", "eos8nyg@v1", "--local")
+def test_fetch_says_what_is_there_and_what_it_will_download(
+    tmp_path, store_root, fake_images, monkeypatch
+):
+    from chemsampler.hub import sif
 
-    no = _fetch_ids(root, *ids, can_ask=True, answer="n\n", monkeypatch=monkeypatch)
+    fake_images("eos9taz", "eos8nyg")
+    etag = sif.read_record(store_root / "sif", "eos9taz_v1.sif")["etag"]
+    found = {
+        "eos9taz_v1.sif": sif.Remote(etag, 1),
+        "eos8nyg_v1.sif": sif.Remote("rebuilt", 2_000_000_000),
+        "eos9p57_v1.sif": sif.Remote("new", 400_000_000),
+    }
+    monkeypatch.setattr(sif, "remote", found.get)
+    monkeypatch.setattr(sif, "run_here", None)
+    said = []
 
-    assert no.exit_code == 0, no.output
-    change = "samplers.csv: eos9taz v1, eos8nyg v1 -> eos9p57 v1, eos8nyg v1"
-    assert change in no.output
-    assert "nothing fetched" in no.output and "versions" not in fetched
-    assert _ids(root) == ["eos9taz v1", "eos8nyg v1"]
-    yes = _fetch_ids(root, *ids, can_ask=True, answer="y\n", monkeypatch=monkeypatch)
-    assert yes.exit_code == 0, yes.output
-    assert _ids(root) == ["eos9p57 v1", "eos8nyg v1"]
-    again = _fetch_ids(root, *ids, can_ask=False, monkeypatch=monkeypatch)
-    assert again.exit_code == 0 and "samplers.csv" not in again.output  # unchanged
+    def nothing(download, todo):  # the downloads themselves are not under test
+        return [sif.Fetched(m, v, "downloaded") for m, v, *_ in todo]
 
+    names = ("eos9taz", "eos8nyg", "eos9p57", "eos4zfy")
+    for force in (False, True):
+        sif.fetch_images(
+            dict.fromkeys(names, "v1"),
+            store_root / "sif",
+            map_=nothing,
+            force=force,
+            tell=said.append,
+        )
 
-def test_fetch_cannot_ask_without_a_terminal(tmp_path, fetched, monkeypatch):
-    root = _inputs(tmp_path, version="v1")
-
-    result = _fetch_ids(root, "eos9p57@v1", "--local", monkeypatch=monkeypatch)
-
-    assert result.exit_code == 1
-    assert "run it with -f" in result.output
-    assert _ids(root) == ["eos9taz v1", "eos8nyg v1"] and "versions" not in fetched
-
-
-def test_fetch_ids_say_where_annotators_csv_disagrees(tmp_path, fetched):
-    root = _inputs(
-        tmp_path,
-        [QED, ["ersilia", "eos4zfy", "v1", "0.5", "higher", "guard-rail"]],
-        version="v1",
-    )
-
-    result = _fetch_ids(root, "eos9p57@v1", "eos9ei3@v1", "--local", "-f")
-
-    assert result.exit_code == 0, result.output
-    assert (
-        "eos9ei3 is not in input/annotators.csv: add a row with its version (v1)"
-        in result.output
-    )
-    assert "also lists eos4zfy, which you did not name" in result.output
-    assert fetched["versions"] == {"eos9p57": "v1", "eos9ei3": "v1"}
+    assert said == [
+        "2 already there (1 rebuilt since), 1 to download (0.40 GB), 1 not available",
+        "1 already there, 2 to download (2.40 GB), 1 not available",
+    ]
 
 
 def test_fetch_does_not_touch_the_store_when_the_inputs_are_wrong(
@@ -1374,7 +1342,7 @@ def test_fetch_does_not_touch_the_store_when_the_inputs_are_wrong(
 
 #: What each command needs besides the project to succeed here (fakes, rdkit).
 NEEDS_A_PROJECT = {
-    "fetch": ["--local", "-f"],
+    "fetch": ["--local"],
     "run": ["--local", "--seed-smiles", "CCO", "--n-rounds", "1"],
     "annotate": ["--smiles", "CCO"],
 }

@@ -60,9 +60,8 @@ can mix them; the catalog knows which is which:
 In each round every sampler works on every new seed, and the generators that did best
 are run again on theirs (a similarity model would return the same); the `source` column
 says which sampler proposed each molecule.
-`chemsampler catalog --hub --role samplers` lists them all with their kind, and
-`chemsampler fetch ID@v1 [ID@v1 ...]` sets `samplers.csv` to the samplers it is
-given (`annotators.csv` is always yours to write).
+`chemsampler catalog --hub --role samplers` lists them all with their kind. Both
+lists are yours to write: no command changes them.
 
 ## Annotators
 

@@ -308,6 +308,20 @@ def _write_record(folder, name: str, record: dict) -> None:
     os.replace(partial, path)
 
 
+def _plan(settled, sizes: list[int]) -> str:
+    """'9 already there, 1 to download (0.4 GB)', before the downloads start."""
+    states = [r.status for r in settled]
+    parts = [f"{states.count('present') + states.count('stale')} already there"]
+    if "stale" in states:
+        parts[0] += f" ({states.count('stale')} rebuilt since)"
+    parts.append(f"{len(sizes)} to download")
+    if sizes:
+        parts[-1] += f" ({sum(sizes) / 1e9:.2f} GB)"
+    if "failed" in states:
+        parts.append(f"{states.count('failed')} not available")
+    return ", ".join(parts)
+
+
 def fetch_images(
     versions: dict,
     images,
@@ -315,6 +329,7 @@ def fetch_images(
     run=run_here,
     map_=map,
     force: bool = False,
+    tell=None,
 ) -> list[Fetched]:
     """
     Fetch the images of these models into `images`, unless already there.
@@ -333,6 +348,9 @@ def fetch_images(
         by side).
     force : bool, optional
         Download again an image the bucket has rebuilt since it was fetched.
+    tell : callable, optional
+        Called once with a line saying what is there and what will be
+        downloaded, before any download.
 
     Returns
     -------
@@ -365,10 +383,12 @@ def fetch_images(
                 model_id,
                 version,
                 "stale",
-                "models-sif has a newer image; fetch --force replaces it",
+                "models-sif has a newer image; `fetch -f` replaces it",
             )
         else:
             todo.append((model_id, version, name, found))
+    if tell is not None:
+        tell(_plan(results.values(), [found.size for *_, found in todo]))
 
     def download(item) -> Fetched:
         model_id, version, name, found = item
