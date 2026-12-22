@@ -1,8 +1,15 @@
 # Inputs
 
 A run needs three CSV files, in the project's `input/` folder. `chemsampler init`
-writes a template of each: ibuprofen as the seed, one generator and one
-similarity model as samplers, and a Hub annotator with RDKit guard-rails.
+writes an example of each, or with `--from PROJECT` copies another project's:
+
+- **Seed:** ibuprofen.
+- **Samplers:** `eos3pu0`, similar compounds in Enamine's liquid stock, and `eos633t`,
+  a scaffold-based generator (MoLeR).
+- **Primary:** `eos4zfy` (MAIP), a score of antimalarial potential: higher is better,
+  with no cutoff.
+- **Guard-rails:** molecular weight (`mw`) from 200 to 600, and drug-likeness (`qed`) of
+  at least 0.4.
 
 | File | Header | Rules |
 |---|---|---|
@@ -70,7 +77,7 @@ exactly one) or `guard-rail` (a constraint every new seed must satisfy).
 fingerprints, radius 2, 2048 bits; a seed itself scores 1.0), and `nearest_seed` in
 the tables says which seed that is. The similarity to the candidate's own seed is
 always there too, as `tanimoto_to_seed`.
-As a guard-rail, `1,lower` (what `init` writes) accepts any similarity and only reports
+As a guard-rail, `1,lower` accepts any similarity and only reports
 it. A lower cutoff (`0.8,lower`) keeps candidates away from all of them; `higher` and
 `range` work too. As a primary, `lower` pushes the search away from the seeds. `mw`, `qed` and `tanimoto` are computed by chemsampler
 itself, with the RDKit it pins, on the machine that drives the run, also for a

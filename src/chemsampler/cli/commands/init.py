@@ -23,23 +23,30 @@ def _folder_to_enter(root: Path) -> str:
 @chemsampler_cli.command(
     "init", short_help="Create a project for one analysis (inputs and results)."
 )
+@click.argument("name", required=False, type=click.Path())
+@click.option("-p", "--path", type=click.Path(), help="The same as NAME.")
 @click.option(
-    "-p",
-    "--path",
+    "--from",
+    "source",
+    metavar="PROJECT",
     type=click.Path(),
-    help=f"Folder to create (default: ./{DEFAULT_NAME}).",
+    help="Copy the input CSVs of this project instead of writing the example ones.",
 )
-def init_cmd(path: str | None) -> None:
-    """Create a new project folder (input/ and runs/) for one analysis."""
+def init_cmd(name: str | None, path: str | None, source: str | None) -> None:
+    """Create a new project folder, NAME, with input/ and runs/, for one analysis
+    (default: ./chemsampler-test, a dummy project to try things in)."""
     from ...hpc.profiles import default_name
     from ...project import create_project, find_project
 
+    if name is not None and path is not None:
+        raise click.UsageError("give the folder once: NAME or --path, not both")
+    path = name if path is None else path
     # abspath, not resolve: a dangling symlink must count as taken, not be followed
     root = Path(os.path.abspath(path or DEFAULT_NAME))
     if os.path.lexists(root):
         click.secho(
             f"{root} already exists; init only creates new folders. "
-            "Choose another name with --path.",
+            "Choose another name.",
             fg="red",
             err=True,
         )
@@ -48,7 +55,7 @@ def init_cmd(path: str | None) -> None:
     try:
         root.mkdir(parents=True)
         try:
-            created = create_project(root)
+            created = create_project(root, source)
         except (OSError, ValueError):
             # the folder is ours and half-made: leave nothing that blocks a retry
             shutil.rmtree(root, ignore_errors=True)
@@ -70,11 +77,11 @@ def init_cmd(path: str | None) -> None:
     if path is None:
         click.echo(
             f"{DEFAULT_NAME} is a dummy project; for your own, use "
-            "`chemsampler init --path NAME`."
+            "`chemsampler init NAME`."
         )
     click.echo(
-        f"Next: cd {_folder_to_enter(root)}, edit input/*.csv, then run "
-        "`chemsampler fetch`."
+        f"Next: cd {_folder_to_enter(root)}, edit input/*.csv (`chemsampler catalog "
+        "--hub` lists the models to choose from), then run `chemsampler fetch`."
     )
     try:
         default_name()

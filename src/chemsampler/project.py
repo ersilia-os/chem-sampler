@@ -23,18 +23,18 @@ FOLDER_KEYS = {"path_to_input": "input", "path_to_runs": "runs"}
 OLD_KEYS = ("path_to_model_repositories", "path_to_envs")
 
 #: A first set of inputs: ibuprofen to start from (PubChem CID 3672, InChIKey
-#: HEFNNWSXXWATRW-UHFFFAOYSA-N), two samplers (a generator and a similarity
-#: model) and a Hub annotator with RDKit guard-rails, each Hub model at its major
-#: version.
+#: HEFNNWSXXWATRW-UHFFFAOYSA-N), two samplers (a library of purchasable compounds
+#: and a scaffold-based generator) and an antimalarial score with RDKit guard-rails,
+#: each Hub model at its major version. The score has no natural threshold, so the
+#: primary has no cutoff.
 TEMPLATES = {
     "input.csv": "smiles\nCC(C)CC1=CC=C(C=C1)C(C)C(=O)O\n",
-    "samplers.csv": "model,version\neos9p57,v1\neos1bgt,v1\n",
+    "samplers.csv": "model,version\neos3pu0,v1\neos633t,v1\n",
     "annotators.csv": (
         "source,model,version,cutoff,direction,priority\n"
-        "ersilia,eos9ei3,v1,1,lower,primary\n"
+        "ersilia,eos4zfy,v1,,higher,primary\n"
         "rdkit,mw,,200-600,range,guard-rail\n"
-        "rdkit,qed,,0.5,higher,guard-rail\n"
-        "rdkit,tanimoto,,1,lower,guard-rail\n"
+        "rdkit,qed,,0.4,higher,guard-rail\n"
     ),
 }
 
@@ -118,7 +118,7 @@ def locate_project(path=None) -> Path:
     )
 
 
-def create_project(root) -> list[str]:
+def create_project(root, source=None) -> list[str]:
     """
     Create a project in `root`, adding whatever is missing and changing nothing else.
 
@@ -131,13 +131,27 @@ def create_project(root) -> list[str]:
     ----------
     root : str or Path
         The project folder.
+    source : str or Path, optional
+        Another project, or a folder in it, whose input CSVs are copied instead of
+        the templates. One it does not have gets its template.
 
     Returns
     -------
     list[str]
         What was created, as paths relative to `root` (empty if all was there).
+
+    Raises
+    ------
+    ValueError
+        If `source` is not in a project.
     """
     root = Path(root)
+    texts = dict(TEMPLATES)
+    if source is not None:
+        copied = Project.load(locate_project(source)).input
+        for name in texts:
+            if (copied / name).is_file():
+                texts[name] = (copied / name).read_text()
     created = []
 
     def write_if_absent(path: Path, text: str):
@@ -153,6 +167,6 @@ def create_project(root) -> list[str]:
         if not folder.exists():
             folder.mkdir(parents=True)
             created.append(f"{folder.relative_to(root)}/")
-    for name, text in TEMPLATES.items():
+    for name, text in texts.items():
         write_if_absent(project.input / name, text)
     return created

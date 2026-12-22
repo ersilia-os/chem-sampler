@@ -110,14 +110,9 @@ def test_the_templates_are_valid_inputs_for_the_shipped_catalog(tmp_path):
 
     inputs = load_inputs(path_to_input=str(tmp_path / "input"))
 
-    assert [s.model_id for s in inputs.samplers] == ["eos9p57", "eos1bgt"]
+    assert [s.model_id for s in inputs.samplers] == ["eos3pu0", "eos633t"]
     assert inputs.seeds == ("CC(C)CC1=CC=C(C=C1)C(C)C(=O)O",)
-    assert [a.annotator_id for a in inputs.annotators] == [
-        "eos9ei3",
-        "mw",
-        "qed",
-        "tanimoto",
-    ]
+    assert [a.annotator_id for a in inputs.annotators] == ["eos4zfy", "mw", "qed"]
     assert load_seeds(path_to_input=str(tmp_path / "input")) == (
         "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O",
     )
@@ -204,11 +199,47 @@ def test_any_path_that_exists_counts_as_taken(here, make):
     assert not (here / "nowhere").exists()  # a link is never followed
 
 
-def test_the_old_positional_form_is_refused(here):
+def test_init_takes_the_name_without_a_flag(here):
     result = init("run")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 0, result.output
+    assert (here / "run" / PROJECT_FILE).is_file()
+    assert "dummy" not in result.output
+
+
+def test_init_refuses_two_names(here):
+    result = init("run", "-p", "other")
+
+    assert result.exit_code == 2 and "not both" in result.stderr
     assert list(here.iterdir()) == []
+
+
+def test_init_from_copies_the_inputs_of_another_project(here):
+    create_project(here / "first")
+    source = here / "first" / "input"
+    (source / "input.csv").write_text("smiles\nCCO\n")
+    (source / "samplers.csv").unlink()
+    (here / "first" / "runs" / "old").mkdir()
+    before = snapshot(here / "first")
+
+    result = init("second", "--from", "first/input")  # a folder in it does too
+
+    assert result.exit_code == 0, result.output
+    copy = here / "second"
+    assert (copy / "input" / "input.csv").read_text() == "smiles\nCCO\n"
+    # what it lacks comes from the examples
+    assert (copy / "input" / "samplers.csv").read_text() == TEMPLATES["samplers.csv"]
+    assert list((copy / "runs").iterdir()) == []  # its inputs, not its results
+    assert snapshot(here / "first") == before
+
+
+def test_init_from_something_else_creates_nothing(here):
+    (here / "plain").mkdir()
+
+    for source in ("plain", "nowhere"):
+        result = init("run", "--from", source)
+        assert result.exit_code == 1 and "not in a project" in result.stderr
+    assert [p.name for p in here.iterdir()] == ["plain"]
 
 
 def test_a_failed_init_leaves_nothing_that_blocks_a_retry(here, monkeypatch):

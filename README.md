@@ -29,13 +29,14 @@ models are not in it: they run from SIF images, one per model and major version,
 kept per machine and shared by every project.
 
 ```bash
-chemsampler init -p my-run && cd my-run   # a project: input/ and runs/, with template inputs
+chemsampler init my-run && cd my-run      # a project: input/ and runs/, with example inputs
 $EDITOR input/*.csv                       # the seeds, the samplers and the annotators
 chemsampler fetch                         # the images of every model the inputs name
 chemsampler run                           # one round after another, up to 10
 ```
 
-`init` only creates a new folder; without `-p` it makes a dummy `chemsampler-test`.
+`init` only creates a new folder; without a name it makes a dummy `chemsampler-test`.
+`init my-run --from other-run` starts from another project's input files.
 
 ```
 my-run/                       ~/.chemsampler/        chemsampler's folder ($CHEMSAMPLER_HOME)
@@ -103,8 +104,7 @@ Exactly one annotator is **primary**, the one optimized; every other one is a
 **guard-rail**, which every candidate must satisfy and which needs a cutoff. The
 primary's cutoff is optional: a run stops once a molecule meets it, and without one
 goes on for all its rounds. Any annotator can be either, including the RDKit ones: `mw`, `qed` and
-`tanimoto`, the highest similarity to any of the seeds in `input.csv`. `init` limits it
-to at most 1, which accepts everything and reports the value. Every model is checked against a bundled
+`tanimoto`, the highest similarity to any of the seeds in `input.csv`. Every model is checked against a bundled
 catalog of what the Hub currently labels for each role, which works offline. The exact
 columns, the project file and the catalog are in [docs/inputs.md](docs/inputs.md); how
 seeds and pairs are chosen, and the Python API, in [docs/python.md](docs/python.md).
@@ -190,7 +190,7 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 
 | Command | Description |
 |---|---|
-| `chemsampler init` | Create a project for one analysis's inputs and results. |
+| `chemsampler init` | Create a project for one analysis's inputs and results (`--from`: with another project's inputs). |
 | `chemsampler fetch` | Download the models' SIF images, on the cluster by default or `--local` (asks first). |
 | `chemsampler run` | Look for better molecules than the seeds, round by round. |
 | `chemsampler resume` | Continue a stopped run from the rounds it finished. |
