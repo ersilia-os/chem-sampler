@@ -41,6 +41,7 @@ class Job:
     stage: str  # e.g. "Round 1 · sampling"
     model_id: str  # a Hub model id, or `mw` / `qed` / `tanimoto`
     folder: Path
+    seed: str | None = None  # the seed it is about, `s0` (none for a fetch)
     job_id: str | None = None
     state: JobState | None = None
     #: Since when Slurm has not known the job (just submitted, or lost), if it does not.
@@ -49,22 +50,25 @@ class Job:
     @property
     def name(self) -> str:
         """
-        The Slurm job name: the seed's number and the model id without `eos`,
-        `s1-9p57`, short enough for `squeue`'s 8 characters. A job of no seed
+        The Slurm job name: the seed's id and the model's without `eos`,
+        `s0-9p57`, short enough for `squeue`'s 8 characters. A job of no seed
         (fetch) is the model alone: `9p57`.
         """
         model = self.model_id.removeprefix("eos")
-        for part in reversed(self.folder.parts):
-            found = re.fullmatch(r"seed(\d+)", part)
-            if found:
-                return f"s{int(found.group(1))}-{model}"
-        return model
+        return model if self.seed is None else f"{self.seed}-{model}"
+
+    @property
+    def what(self) -> str:
+        """The job as messages name it: `eos9p57`, or `eos9p57 on s0`."""
+        on = "" if self.seed is None else f" on {self.seed}"
+        return f"{self.model_id}{on}"
 
     def record(self) -> dict:
         """What `jobs.json` keeps about the job."""
         s = self.state
         return {
             "stage": self.stage,
+            "seed": self.seed,
             "model": self.model_id,
             "job_id": self.job_id,
             "state": None if s is None else s.state,

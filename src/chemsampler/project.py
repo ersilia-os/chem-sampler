@@ -34,7 +34,7 @@ TEMPLATES = {
         "ersilia,eos9ei3,v1,1,lower,primary\n"
         "rdkit,mw,,200-600,range,guard-rail\n"
         "rdkit,qed,,0.5,higher,guard-rail\n"
-        "rdkit,tanimoto,,0.4,higher,guard-rail\n"
+        "rdkit,tanimoto,,1,lower,guard-rail\n"
     ),
 }
 

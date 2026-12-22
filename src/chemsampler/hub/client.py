@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 
 import pandas as pd
 
@@ -47,8 +48,12 @@ class HubModel:
     def __init__(self, model_id: str, version: str):
         self.model_id = model_id
         self.version = version
-        #: How long the model itself ran on its last call, in seconds.
-        self.elapsed = None
+        self._last = threading.local()  # one model runs on several seeds at once
+
+    @property
+    def elapsed(self) -> float | None:
+        """How long the model itself ran on this thread's last call, in seconds."""
+        return getattr(self._last, "elapsed", None)
 
     def run(self, smiles_list: list[str]) -> pd.DataFrame:
         """
@@ -68,7 +73,7 @@ class HubModel:
             The model's output table, as written to its output CSV.
         """
         ran = execution.current().run_model(self, smiles_list)
-        self.elapsed = ran.elapsed
+        self._last.elapsed = ran.elapsed
         return ran.table
 
     def image(self, folder) -> tuple[str, dict]:

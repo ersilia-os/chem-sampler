@@ -143,6 +143,7 @@ def resolve_mode(hpc: str | None, local: bool) -> str | None:
 
 #: Said once when a command runs its models here.
 LOCAL_WARNING = (
-    "--local: every model runs on this machine, one after another; this is slow. "
-    "A cluster profile is recommended (docs/config.md)."
+    "--local: every seed and model runs on this machine, one after another, so this "
+    "may be slow. To run them side by side, set up a cluster: start from "
+    "`chemsampler config --example` (docs/config.md)."
 )

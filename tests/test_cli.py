@@ -77,11 +77,6 @@ def _run_dir(root):
     return folder
 
 
-def _seed_dir(root, k=1):
-    """The folder of the run's k-th seed, with its rounds and summary."""
-    return _run_dir(root) / f"seed{k}"
-
-
 def _run(root, *args):
     return CliRunner().invoke(
         cli,
@@ -109,8 +104,8 @@ def test_run_writes_results_and_merges_the_samplers_candidates(tmp_path):
 
     assert result.exit_code == 0, result.output
     assert "Best candidate" in result.output
-    assert (_seed_dir(root) / "summary.csv").exists()
-    round1 = pd.read_csv(_seed_dir(root) / "round1.csv")
+    assert (_run_dir(root) / "summary.csv").exists()
+    round1 = pd.read_csv(_run_dir(root) / "round1.csv")
     assert round1["source"].tolist() == ["eos9taz|eos8nyg"]
 
 
@@ -120,7 +115,7 @@ def test_a_guard_rail_annotator_acts_as_one_through_the_cli(tmp_path):
     result = _run(root)
 
     assert result.exit_code == 0, result.output
-    round1 = pd.read_csv(_seed_dir(root) / "round1.csv")
+    round1 = pd.read_csv(_run_dir(root) / "round1.csv")
     assert round1["guardrails_satisfied"].tolist() == [False]  # CCN weighs about 45 Da
 
 
@@ -154,7 +149,7 @@ def test_a_primary_without_a_cutoff_runs_until_no_improvement(tmp_path):
     saved = json.loads((_run_dir(root) / "inputs.json").read_text())
     assert saved["annotators"][0]["cutoff"] is None
     assert "cutoff" not in result.output
-    assert pd.read_csv(_seed_dir(root) / "round1.csv")["cutoff_satisfied"].isna().all()
+    assert pd.read_csv(_run_dir(root) / "round1.csv")["cutoff_satisfied"].isna().all()
     scored = _annotate("-p", str(root), "--smiles", "CCO")
     assert "qed [primary] (optimized, higher)" in scored.output
     assert "primary: no cutoff (optimized)" in scored.output
@@ -226,7 +221,7 @@ def test_a_run_records_how_it_was_launched(tmp_path):
         "id": _run_dir(root).name.rsplit("_", 1)[-1],
         "project": root.name,
         "chemsampler_version": importlib.metadata.version("chemsampler"),
-        "seeds": ["CCO"],
+        "seeds": {"s0": "CCO"},
         "n_rounds": 1,
         "tolerance": 0.1,
         "hpc": None,
@@ -252,7 +247,7 @@ def test_an_interrupted_run_keeps_its_record_with_the_partial_results(
     assert "Partial results written" in result.output
     saved = json.loads((_run_dir(root) / "inputs.json").read_text())
     assert saved["run"]["status"] == "stopped"
-    assert (_seed_dir(root) / "summary.csv").exists()
+    assert (_run_dir(root) / "summary.csv").exists()
 
 
 #: CCN (45.1 Da), the fake models' only candidate, beats the seed CCO (46.1 Da),
@@ -281,9 +276,9 @@ def test_ctrl_c_keeps_the_rounds_finished_before_it(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "Partial results written" in result.output
-    summary = pd.read_csv(_seed_dir(root) / "summary.csv")
+    summary = pd.read_csv(_run_dir(root) / "summary.csv")
     assert summary["round"].tolist() == [0, 1]
-    assert (_seed_dir(root) / "round1.csv").exists()
+    assert (_run_dir(root) / "round1.csv").exists()
 
 
 def test_a_failing_model_keeps_the_rounds_finished_before_it(tmp_path, monkeypatch):
@@ -295,7 +290,7 @@ def test_a_failing_model_keeps_the_rounds_finished_before_it(tmp_path, monkeypat
     assert result.exit_code == 1
     assert "eos9taz: run.sh failed (exit 1)" in result.output
     assert f"Finished rounds written to {_run_dir(root)}" in result.output
-    summary = pd.read_csv(_seed_dir(root) / "summary.csv")
+    summary = pd.read_csv(_run_dir(root) / "summary.csv")
     assert summary["round"].tolist() == [0, 1]
 
 
@@ -330,7 +325,7 @@ def test_the_best_candidate_is_the_best_round_not_the_last_one(tmp_path, monkeyp
     result = _run(root, "--n-rounds", "2")
 
     assert result.exit_code == 0, result.output
-    assert "Best candidate: C (round 1, score=16.043)" in result.output
+    assert "Best candidate from s0: C (round 1, score=16.043)" in result.output
     assert "Round 1: 16.04  (new best)" in result.output
     assert "Round 2: 86.18\n" in result.output
 
@@ -354,8 +349,7 @@ def _status(root):
 
 
 def _same_results(here, there):
-    """Two runs' folders hold the same tables, seed by seed, to the last digit."""
-    here, there = here / "seed1", there / "seed1"
+    """Two runs' folders hold the same tables, to the last digit."""
     names = sorted(p.name for p in here.glob("*.csv"))
     assert names == sorted(p.name for p in there.glob("*.csv"))
     for name in names:
@@ -403,7 +397,7 @@ def test_resume_uses_the_inputs_the_run_started_with(tmp_path, monkeypatch):
     result = _resume(root, _run_dir(root).name)
 
     assert result.exit_code == 0, result.output
-    assert "mw" in pd.read_csv(_seed_dir(root) / "round3.csv").columns
+    assert "mw" in pd.read_csv(_run_dir(root) / "round3.csv").columns
 
 
 def test_sigterm_stops_a_run_as_ctrl_c_does(tmp_path, monkeypatch):
@@ -418,7 +412,7 @@ def test_sigterm_stops_a_run_as_ctrl_c_does(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "Partial results written" in result.output
     assert _status(root) == "stopped"
-    assert pd.read_csv(_seed_dir(root) / "summary.csv")["round"].tolist() == [0, 1]
+    assert pd.read_csv(_run_dir(root) / "summary.csv")["round"].tolist() == [0, 1]
 
 
 def test_a_failed_run_can_be_resumed_once_fixed(tmp_path, monkeypatch):
@@ -509,7 +503,7 @@ def test_one_sampler_of_either_kind_is_enough(tmp_path, model):
     result = _run(root)
 
     assert result.exit_code == 0, result.output
-    round1 = pd.read_csv(_seed_dir(root) / "round1.csv")
+    round1 = pd.read_csv(_run_dir(root) / "round1.csv")
     assert round1["source"].tolist() == [model]
 
 
@@ -543,9 +537,9 @@ def test_the_seed_comes_from_smiles_csv(tmp_path):
     result = _run_from_csv(root)
 
     assert result.exit_code == 0, result.output
-    assert _record(root)["run"]["seeds"] == ["CCO"]
+    assert _record(root)["run"]["seeds"] == {"s0": "CCO"}
     assert (_run_dir(root) / "input" / "input.csv").read_text() == "smiles\nCCO\n"
-    assert pd.read_csv(_seed_dir(root) / "round0.csv")["smiles"].tolist() == ["CCO"]
+    assert pd.read_csv(_run_dir(root) / "round0.csv")["smiles"].tolist() == ["CCO"]
 
 
 def test_seed_smiles_wins_over_smiles_csv(tmp_path):
@@ -556,13 +550,15 @@ def test_seed_smiles_wins_over_smiles_csv(tmp_path):
 
     assert result.exit_code == 0, result.output
     assert "--seed-smiles given: ignoring input/input.csv" in result.output
-    assert _record(root)["run"]["seeds"] == ["CCO"]
+    assert _record(root)["run"]["seeds"] == {"s0": "CCO"}
 
 
 @pytest.mark.parametrize(
     "text, message",
     [
         ("smiles\nCCO\nCCC\nOCC\n", "rows 1 and 3 are the same molecule"),
+        # two tautomers: different SMILES, one InChIKey
+        ("smiles\nOc1ccccn1\nO=c1cccc[nH]1\n", "rows 1 and 2 are the same molecule"),
         ("smiles\n", "input.csv has no molecule"),
         ("smiles\nCCO\nnot-a-molecule\n", "row 2: RDKit cannot read the SMILES"),
         ("smiles\nCCO CCN\n", "row 1: RDKit cannot read the SMILES 'CCO CCN'"),
@@ -587,63 +583,60 @@ def test_a_tanimoto_guard_rail_through_the_cli(tmp_path):
     result = _run_from_csv(root)
 
     assert result.exit_code == 0, result.output
-    round0 = pd.read_csv(_seed_dir(root) / "round0.csv")
+    round0 = pd.read_csv(_run_dir(root) / "round0.csv")
     assert round0["tanimoto"].tolist() == [1.0]
-    round1 = pd.read_csv(_seed_dir(root) / "round1.csv")  # CCN, 0.333 to CCO
+    round1 = pd.read_csv(_run_dir(root) / "round1.csv")  # CCN, 0.333 to CCO
     assert round1["tanimoto"].tolist() == [round1["tanimoto_to_seed"][0]]
     assert round1["guardrails_satisfied"].tolist() == [False]
 
 
-def test_each_seed_is_climbed_in_its_own_folder_with_tanimoto_to_its_own_seed(
-    tmp_path,
-):
+def test_all_seeds_share_each_round_and_tanimoto_looks_at_all_of_them(tmp_path):
     root = _inputs(tmp_path, [QED, TANIMOTO])
     _seed(root, "smiles\nCCO\nc1ccccc1\n")
 
     result = _run_from_csv(root)
 
     assert result.exit_code == 0, result.output
-    assert "Seed 1 of 2: CCO (seed1/)" in result.output
-    assert "Seed 2 of 2: c1ccccc1 (seed2/)" in result.output
-    assert "Best candidate from CCO (seed1/)" in result.output
-    assert "Best candidate from c1ccccc1 (seed2/)" in result.output
-    assert _record(root)["run"]["seeds"] == ["CCO", "c1ccccc1"]
-    assert sorted(p.name for p in _run_dir(root).glob("seed*")) == ["seed1", "seed2"]
-    for k, seed in [(1, "CCO"), (2, "c1ccccc1")]:
-        round0 = pd.read_csv(_seed_dir(root, k) / "round0.csv")
-        assert round0["smiles"].tolist() == [seed] and round0["tanimoto"][0] == 1.0
-        assert (_seed_dir(root, k) / "summary.csv").is_file()
-    # the same candidate (CCN), compared with each seed
-    near, far = (pd.read_csv(_seed_dir(root, k) / "round1.csv") for k in (1, 2))
-    assert near["tanimoto"][0] > far["tanimoto"][0]
-    assert near["tanimoto"][0] == near["tanimoto_to_seed"][0]
+    assert "Best candidate from s0" in result.output
+    assert "Best candidate from s1" in result.output
+    assert _record(root)["run"]["seeds"] == {"s0": "CCO", "s1": "c1ccccc1"}
+    folder = _run_dir(root)
+    round0 = pd.read_csv(folder / "round0.csv")
+    assert round0["smiles"].tolist() == ["CCO", "c1ccccc1"]
+    assert round0["seed"].tolist() == ["s0", "s1"]
+    # the same candidate (CCN) from each seed: near s0, whichever it came from
+    round1 = pd.read_csv(folder / "round1.csv")
+    assert round1[["smiles", "seed"]].values.tolist() == [["CCN", "s0"], ["CCN", "s1"]]
+    assert round1["nearest_seed"].tolist() == ["s0", "s0"]
+    assert round1["tanimoto"].tolist() == [round1["tanimoto_to_seed"][0]] * 2
+    assert round1["tanimoto_to_seed"][1] == 0.0
+    assert set(pd.read_csv(folder / "summary.csv")["seed"]) == {"s0", "s1"}
 
 
-def test_a_run_stopped_in_its_second_seed_resumes_there(tmp_path, monkeypatch):
+def test_a_run_of_two_seeds_resumes_in_the_round_it_was_in(tmp_path, monkeypatch):
     root = _generator_project(tmp_path)
     _seed(root, "smiles\nCCO\nCCN\n")
-    # seed 1: rounds 1-3; seed 2: round 1, then Ctrl-C in round 2
-    _script(monkeypatch, *HEAVIER, "CCCCCCC", KeyboardInterrupt())
+    # round 1 for both seeds, then Ctrl-C on round 2's second seed
+    _script(monkeypatch, "CCCC", "CCCCC", "CCCCCC", KeyboardInterrupt())
 
-    stopped = _run_from_csv(root, "--n-rounds", "3")
+    stopped = _run_from_csv(root, "--n-rounds", "2")
 
     assert stopped.exit_code == 0, stopped.output
-    assert f"Partial results written to {_seed_dir(root, 2)}" in stopped.output
+    assert f"Partial results written to {_run_dir(root)}" in stopped.output
     assert _status(root) == "stopped"
-    seed1 = pd.read_csv(_seed_dir(root, 1) / "summary.csv")
-    assert seed1["round"].tolist() == [0, 1, 2, 3]
-    assert pd.read_csv(_seed_dir(root, 2) / "summary.csv")["round"].tolist() == [0, 1]
-    before = (_seed_dir(root, 1) / "round3.csv").read_text()
-    calls = _script(monkeypatch, "CCCCCCCC", "CCCCCCCCC")
+    summary = pd.read_csv(_run_dir(root) / "summary.csv")
+    assert summary["round"].tolist() == [0, 0, 1, 1]
+    before = (_run_dir(root) / "round1.csv").read_text()
+    calls = _script(monkeypatch, "CCCCCC", "CCCCCCC")
 
     resumed = _resume(root)
 
     assert resumed.exit_code == 0, resumed.output
-    assert calls == []  # only seed 2's rounds 2 and 3 called the generator
+    assert calls == []  # round 2 only, whole: once per seed
     assert _status(root) == "finished"
-    assert (_seed_dir(root, 1) / "round3.csv").read_text() == before
-    seed2 = pd.read_csv(_seed_dir(root, 2) / "summary.csv")
-    assert seed2["round"].tolist() == [0, 1, 2, 3]
+    assert (_run_dir(root) / "round1.csv").read_text() == before
+    summary = pd.read_csv(_run_dir(root) / "summary.csv")
+    assert summary["seed"].tolist() == ["s0", "s1"] * 3
 
 
 def test_resume_refuses_a_run_made_before_samplers(tmp_path):
@@ -660,18 +653,47 @@ def test_resume_refuses_a_run_made_before_samplers(tmp_path):
     assert "were one list of samplers: start it again" in result.output
 
 
-def test_resume_refuses_a_run_made_before_seed_folders(tmp_path):
+def test_a_local_run_and_its_resume_say_that_they_may_be_slow(tmp_path, monkeypatch):
+    root = _generator_project(tmp_path)
+    _script(monkeypatch, "CCCC", KeyboardInterrupt())
+
+    stopped = _run(root, "--n-rounds", "2")
+    _script(monkeypatch, "CCCCC")
+    resumed = _resume(root)
+
+    for result in (stopped, resumed):
+        assert result.exit_code == 0, result.output
+        assert result.output.count("so this may be slow") == 1
+        assert "set up a cluster" in result.output
+
+
+def test_a_sampler_that_proposes_nothing_is_reported_only_with_verbose(
+    tmp_path, monkeypatch
+):
+    root = _generator_project(tmp_path)
+
+    _script(monkeypatch, None)
+    quiet = _run(root)
+    _script(monkeypatch, None)
+    verbose = _run(root, "--verbose")
+
+    assert quiet.exit_code == 0 and verbose.exit_code == 0, verbose.output
+    assert "contributed 0" not in " ".join(quiet.output.split())
+    assert "eos9taz on s0: contributed 0" in " ".join(verbose.output.split())
+
+
+def test_resume_refuses_a_run_that_climbed_its_seeds_in_turn(tmp_path):
     root = _inputs(tmp_path)
     assert _run(root).exit_code == 0
     record = _record(root)
     record["run"]["status"] = "stopped"
-    record["run"]["seed_smiles"] = record["run"].pop("seeds")[0]
+    record["run"]["seeds"] = ["CCO"]
     (_run_dir(root) / "inputs.json").write_text(json.dumps(record))
 
     result = _resume(root)
 
     assert result.exit_code == 1
-    assert "before each seed had its own folder: start it again" in result.output
+    assert "before all seeds shared each round: start it again" in result.output
 
 
 @pytest.mark.parametrize(
@@ -751,12 +773,12 @@ def test_annotate_a_single_tanimoto_uses_the_project_seed(tmp_path):
     seeded = _annotate(*args, "--smiles", "CO")
 
     assert without.exit_code == 1
-    assert "tanimoto compares candidates with the seed" in without.output
+    assert "tanimoto compares molecules with the seeds" in without.output
     assert seeded.exit_code == 0, seeded.output
     assert "tanimoto: 0.2857142857142857" in seeded.output
 
 
-def test_annotate_with_several_seeds_shows_tanimoto_per_seed_uncounted(tmp_path):
+def test_annotate_gives_the_tanimoto_to_the_nearest_seed(tmp_path):
     root = _inputs(
         tmp_path, [QED, ["rdkit", "tanimoto", "", "0.2", "higher", "guard-rail"]]
     )
@@ -767,16 +789,11 @@ def test_annotate_with_several_seeds_shows_tanimoto_per_seed_uncounted(tmp_path)
     one_model = _annotate(*single, "--smiles", "CO")
 
     assert result.exit_code == 0, result.output
-    assert (
-        "tanimoto [guard-rail] (>= 0.2): tanimoto vs seed 1: 0.2857142857142857; "
-        "tanimoto vs seed 2: 1.0; not counted"
-    ) in result.output
-    assert "qed [primary]" in result.output
-    assert "primary cutoff satisfied" in result.output
-    assert "guard-rails" not in result.output  # none counted
+    line = "tanimoto [guard-rail] (>= 0.2): 1.0 (nearest seed: s1)"
+    assert line in result.output
+    assert "guard-rails all satisfied" in result.output
     assert one_model.exit_code == 0, one_model.output
-    assert "tanimoto vs seed 1: 0.2857142857142857" in one_model.output
-    assert "tanimoto vs seed 2: 1.0" in one_model.output
+    assert "tanimoto: 1.0 (nearest seed: s1)" in one_model.output
 
 
 def _annotate(*args):
@@ -1034,9 +1051,7 @@ def test_a_run_in_a_project_writes_a_dated_round_folder(
     assert re.fullmatch(
         r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[0-9a-f]{6}", runs[0].name
     )
-    assert (runs[0] / "seed1" / "summary.csv").exists() and (
-        runs[0] / "seed1" / "round1.csv"
-    ).exists()
+    assert (runs[0] / "summary.csv").exists() and (runs[0] / "round1.csv").exists()
 
 
 def test_a_run_saves_what_it_resolved_next_to_its_results(
@@ -1356,7 +1371,7 @@ def test_path_names_the_project_from_anywhere(
     assert result.exit_code == 0, result.output
     assert list(elsewhere.iterdir()) == []  # results go to the project, not here
     if command == "run":
-        assert (_seed_dir(root) / "summary.csv").exists()
+        assert (_run_dir(root) / "summary.csv").exists()
 
 
 @pytest.mark.parametrize("command", [*NEEDS_A_PROJECT, "catalog"])

@@ -3,7 +3,7 @@ import re
 import pandas as pd
 import pytest
 
-from chemsampler.models.sampler import HubSampler, SamplerPool, SeedRequiredError
+from chemsampler.models.sampler import HubSampler, SamplerPool
 
 
 class FakeHubModel:
@@ -34,35 +34,30 @@ def fake_hub_model(monkeypatch):
     monkeypatch.setattr("chemsampler.models.sampler.HubModel", FakeHubModel)
 
 
-def test_a_sample_drops_the_seed_junk_and_repeats_and_keeps_the_order():
-    assert HubSampler("eos8nyg", "v1").sample("CCO") == ["CCN", "CCC"]
+def test_a_sample_drops_the_seed_and_repeats_and_keeps_the_order():
+    # what RDKit cannot read stays, as the model wrote it
+    found = HubSampler("eos8nyg", "v1").sample("CCO")
+
+    assert found == ["CCN", "not-a-smiles", "CCC"]
 
 
-def test_a_hub_sampler_needs_a_seed():
-    with pytest.raises(SeedRequiredError, match="eos9taz requires a seed"):
-        HubSampler("eos9taz", "v1").sample(None)
-
-
-def test_a_pool_keeps_what_each_model_proposed_and_logs_its_time(caplog):
+def test_every_sampler_works_on_every_seed_and_logs_its_time(caplog):
     pool = SamplerPool([HubSampler("eos9taz", "v1"), StubSampler("b", ["CCC"])])
 
     with caplog.at_level("INFO"):
-        by_model = pool.sample_by_model("CCO")
+        by_seed = pool.sample({"s0": "CCO", "s1": "CCN"})
 
-    assert by_model == {"eos9taz": ["CCN", "CCC"], "b": ["CCC"]}
-    line = r"eos9taz: contributed 2 candidates for this seed \(1\.2s\)"
+    assert by_seed == {
+        "s0": {"eos9taz": ["CCN", "not-a-smiles", "CCC"], "b": ["CCC"]},
+        "s1": {"eos9taz": ["CCO", "not-a-smiles", "CCC"], "b": ["CCC"]},
+    }
+    line = r"eos9taz on s1: contributed 3 candidates \(1\.2s\)"
     assert any(re.fullmatch(line, r.message) for r in caplog.records)
 
 
-def test_a_pool_warns_when_a_model_proposes_nothing_or_needs_a_seed(caplog):
-    pool = SamplerPool(
-        [StubSampler("a", ["CCO"]), StubSampler("b", []), HubSampler("eos9taz", "v1")]
-    )
-
+def test_a_sampler_that_proposes_nothing_is_a_warning(caplog):
     with caplog.at_level("WARNING"):
-        by_model = pool.sample_by_model(None)
+        by_seed = SamplerPool([StubSampler("b", [])]).sample({"s0": "CCO"})
 
-    assert by_model == {"a": ["CCO"], "b": [], "eos9taz": []}
-    messages = [r.message for r in caplog.records]
-    assert any("b: contributed 0 candidates" in m for m in messages)
-    assert any("eos9taz: requires a seed molecule, skipped" in m for m in messages)
+    assert by_seed == {"s0": {"b": []}}
+    assert any("b on s0: contributed 0" in r.message for r in caplog.records)

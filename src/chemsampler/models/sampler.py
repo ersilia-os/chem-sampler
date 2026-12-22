@@ -13,10 +13,6 @@ from ..utils.logging import logger
 from ._smiles import candidates_from_output
 
 
-class SeedRequiredError(ValueError):
-    """Raised when a sampler that needs a seed molecule is called without one."""
-
-
 class HubSampler:
     """
     A generative or similarity-search model from the Ersilia Model Hub.
@@ -41,29 +37,22 @@ class HubSampler:
         self.model_id = model_id
         self._hub_model = HubModel(model_id, version)
 
-    def sample(self, seed_smiles: str | None) -> list[str]:
+    def sample(self, smiles: str) -> list[str]:
         """
-        Propose molecules around a seed.
+        Propose molecules around one.
 
         Parameters
         ----------
-        seed_smiles : str
-            SMILES of the seed molecule.
+        smiles : str
+            SMILES of the molecule to start from.
 
         Returns
         -------
         list[str]
-            Unique, RDKit-canonical SMILES in the model's own order, without the
-            seed itself and any output RDKit cannot parse.
-
-        Raises
-        ------
-        SeedRequiredError
-            If `seed_smiles` is `None`: these models take one compound as input.
+            Unique SMILES in the model's own order, without the molecule itself:
+            canonical, or as the model wrote them where RDKit cannot read them.
         """
-        if seed_smiles is None:
-            raise SeedRequiredError(f"{self.model_id} requires a seed molecule")
-        return candidates_from_output(self._hub_model.run([seed_smiles]), seed_smiles)
+        return candidates_from_output(self._hub_model.run([smiles]), smiles)
 
     @property
     def elapsed(self) -> float | None:
@@ -73,52 +62,50 @@ class HubSampler:
 
 class SamplerPool:
     """
-    Several samplers run side by side on the same seed.
+    The samplers of a run: each works on every seed's molecule, one call a pair.
 
     Parameters
     ----------
     samplers : list
-        Objects with a `model_id` and a `sample(seed_smiles)` method, e.g.
+        Objects with a `model_id` and a `sample(smiles)` method, e.g.
         `HubSampler`.
     """
 
     def __init__(self, samplers: list):
         self.samplers = list(samplers)
 
-    def sample_by_model(self, seed_smiles: str | None) -> dict[str, list[str]]:
+    def sample(self, molecules: dict[str, str]) -> dict[str, dict[str, list[str]]]:
         """
-        Run every sampler, keeping track of which model proposed what.
+        Run every sampler on every molecule, side by side on a cluster.
 
         Parameters
         ----------
-        seed_smiles : str
-            SMILES of the seed molecule.
+        molecules : dict[str, str]
+            The SMILES to start from, by seed id: each seed's current molecule.
 
         Returns
         -------
-        dict[str, list[str]]
-            Each model's molecules, by model id. A sampler that needs a seed and
-            got none is skipped with a warning and has no molecules.
+        dict[str, dict[str, list[str]]]
+            What each sampler proposed, by seed id and then model id.
         """
-        results = execution.current().map(
-            lambda sampler: self._sample_one(sampler, seed_smiles), self.samplers
+        pairs = [(seed, s) for seed in molecules for s in self.samplers]
+        found = execution.current().map(
+            lambda pair: self._sample_one(*pair, molecules[pair[0]]), pairs
         )
-        return {s.model_id: result for s, result in zip(self.samplers, results)}
+        by_seed = {seed: {} for seed in molecules}
+        for (seed, sampler), result in zip(pairs, found):
+            by_seed[seed][sampler.model_id] = result
+        return by_seed
 
     @staticmethod
-    def _sample_one(sampler, seed_smiles: str | None) -> list[str]:
+    def _sample_one(seed: str, sampler, smiles: str) -> list[str]:
         start = time.monotonic()
-        try:
-            result = sampler.sample(seed_smiles)
-        except SeedRequiredError:
-            logger.warning(f"{sampler.model_id}: requires a seed molecule, skipped")
-            return []
+        with execution.for_seed(seed):
+            result = sampler.sample(smiles)
+            name = execution.call_name(sampler.model_id)
         # the model's own run time when it reports one: on a cluster the call
         # also waits in the queue
         elapsed = getattr(sampler, "elapsed", None) or time.monotonic() - start
         log = logger.info if result else logger.warning
-        log(
-            f"{sampler.model_id}: contributed {len(result)} candidates for this seed "
-            f"({elapsed:.1f}s)"
-        )
+        log(f"{name}: contributed {len(result)} candidates ({elapsed:.1f}s)")
         return result

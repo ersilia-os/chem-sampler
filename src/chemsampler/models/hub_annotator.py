@@ -1,7 +1,9 @@
 import pandas as pd
 
+from .. import execution
 from ..hub.client import SIMILARITY_MODEL_IDS, HubModel
 from ..utils.logging import logger
+from ._smiles import read_smiles
 
 #: A single oversized `run()` call degrades the served model and fails silently
 #: past this scale (observed: 100k in one call collapsed to ~21% non-null after
@@ -65,15 +67,15 @@ class HubAnnotator:
         -------
         dict[str, float]
             Mapping from input SMILES to its score. Molecules the model could not
-            process are omitted, so the result may be shorter than the input.
+            process are omitted, so the result may be shorter than the input. So
+            are SMILES RDKit cannot read, which are not sent: one of them can make
+            a model fail on all the others.
         """
-        if not smiles_list:
-            return {}
-
+        readable = [s for s in smiles_list if read_smiles(s) is not None]
         elapsed = 0.0
         scores = {}
-        for chunk_start in range(0, len(smiles_list), _MAX_CHUNK):
-            chunk = smiles_list[chunk_start : chunk_start + _MAX_CHUNK]
+        for chunk_start in range(0, len(readable), _MAX_CHUNK):
+            chunk = readable[chunk_start : chunk_start + _MAX_CHUNK]
             df = self._hub_model.run(chunk)
             elapsed += self._hub_model.elapsed
             column = self.column or self._infer_column(df)
@@ -81,14 +83,13 @@ class HubAnnotator:
                 if pd.notna(value):
                     scores[smi] = float(value)
 
+        name = execution.call_name(self.model_id)
         missing = len(smiles_list) - len(scores)
         if missing:
             logger.warning(
-                f"{self.model_id}: {missing} of {len(smiles_list)} molecules scored null"
+                f"{name}: {missing} of {len(smiles_list)} molecules could not be scored"
             )
-        logger.info(
-            f"{self.model_id}: scored {len(smiles_list)} molecules ({elapsed:.1f}s)"
-        )
+        logger.info(f"{name}: scored {len(smiles_list)} molecules ({elapsed:.1f}s)")
         return scores
 
     def _infer_column(self, df: pd.DataFrame) -> str:

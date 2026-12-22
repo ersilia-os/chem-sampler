@@ -2,7 +2,8 @@
 
 `chemsampler run` runs every model of a run as a Slurm job, on the cluster your
 `config.json` names as `default` (or another with `--hpc NAME`). With `--local`,
-models run on the machine you are on, one after another: supported, but slow.
+every seed and model runs on the machine you are on, one after another, which may be
+slow.
 Without a cluster profile, a command stops and says to write one or pass
 `--local`.
 
@@ -13,17 +14,20 @@ the cluster's disk, and the cluster never needs chemsampler installed.
 
 ## What a round does
 
-1. The samplers start together, one job each, on the current best molecule.
-2. When all of them are done, their candidates are put together (as a local run
-   does).
-3. Every Hub annotator starts, one job each; the RDKit ones (`mw`, `qed`,
-   `tanimoto`) are computed by chemsampler itself, here, in seconds.
-4. When all of them are done, the round is ranked and its best molecule seeds the
-   next round.
+A job is always one seed and one model.
 
-The seed itself is scored first, as round 0. With several seeds, each is climbed
-in turn, in its own folder of the run. The terminal shows one line whenever
-the jobs of a step change state:
+1. Every seed still in the search goes to every sampler: seeds x samplers jobs, all
+   at once, each on that seed's current best molecule.
+2. When all of them are done, each seed's candidates are put together (as a local run
+   does).
+3. Each seed's candidates go to every Hub annotator: seeds x annotators jobs. The
+   RDKit ones (`mw`, `qed`, `tanimoto`) are computed by chemsampler itself, here, in
+   seconds.
+4. When all of them are done, the round is ranked, and each seed's best molecule
+   starts its next round.
+
+The seeds themselves are scored first, as round 0. The terminal shows one line
+whenever the jobs of a step change state:
 
 ```
 Round 1 · sampling: 2 job(s): 1 PD, 1 R, 0 done (3 min)
@@ -125,16 +129,15 @@ image), and passes the job's CPUs in as `OMP_NUM_THREADS`, `MKL_NUM_THREADS` and
 ## What a run leaves in its folder
 
 Besides the usual `inputs.json` (whose `run` entry names the profile, and whose
-`images` entry each image's release and sha256) and, in each seed's folder
-(`seed<k>/`), `summary.csv` and `round<n>.csv`, a cluster run writes in each
-seed's folder:
+`images` entry each image's release and sha256), `summary.csv` and `round<n>.csv`, a
+cluster run writes:
 
-- `jobs.json`: every job, with its step, model, Slurm id, state, node, submit,
+- `jobs.json`: every job, with its step, seed, model, Slurm id, state, node, submit,
   start and end times, run time and exit code;
-- `jobs/<NN>-round<r>-<step>/<model>/`: the job's `input.csv`, `job.sh`, and,
+- `jobs/<NN>-round<r>-<step>/<seed>-<model>/`: the job's `input.csv`, `job.sh`, and,
   copied back, `output.csv` and Slurm's `slurm.out` and `slurm.err`.
 
-Jobs are named `s<seed>-<model>`, the model id without `eos` (e.g. `s1-9p57`),
+Jobs are named `<seed>-<model>`, the model id without `eos` (e.g. `s0-9p57`),
 so `squeue -u $USER` shows which seed and model each one is in its 8 characters;
 the job's folder names its round. The run checks its jobs every 10 s during the
 first 5 minutes of a step (most jobs take seconds), then every 60 s. Each check,
@@ -147,7 +150,7 @@ Every round is saved as soon as it is ranked, so a stopped run is never lost:
 `chemsampler resume` continues it (see below).
 
 - **A job fails** (an error, a time limit, out of memory): the run stops. The other
-  jobs of the step are cancelled, the error names the model and the end of its
+  jobs of the step are cancelled, the error names the model, the seed and the end of its
   `slurm.err`, and the finished rounds are written.
 - **Ctrl-C** (or SIGTERM): every job of the run Slurm still has pending or running
   is cancelled (`scancel`), and the finished rounds are written.

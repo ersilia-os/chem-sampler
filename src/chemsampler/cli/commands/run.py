@@ -26,13 +26,10 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     """
     Run, or continue, the run in `run_dir`, then report and exit as `run` does.
 
-    Each seed is climbed in turn, in its own folder (`runs.seed_folders`). Every
-    round's table is saved as soon as it is made, and rounds already saved are
-    read back instead of run again (see `hill_climb`'s `checkpoint`), so a seed
-    that finished is only read. A stop or a failure saves the current seed's
-    finished rounds and leaves the later seeds for `resume`. `input_dir` is given
-    for a new run: the folder is made, with a copy of the inputs, once the
-    cluster (if any) has been checked.
+    Every round's table is saved as soon as it is made, and rounds already saved
+    are read back instead of run again (see `hill_climb`'s `checkpoint`).
+    `input_dir` is given for a new run: the folder is made, with a copy of the
+    inputs, once the cluster (if any) has been checked.
     """
     import contextlib
     import time
@@ -50,6 +47,7 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     try:
         cluster, job_alive = contextlib.nullcontext(), None
         if hpc is None:
+            click.secho(LOCAL_WARNING, fg="yellow")
             images = find_images(
                 inputs.versions, execution.LocalExecutor().images(), FETCH_HERE
             )
@@ -77,44 +75,35 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
 
     runs.set_status(run_dir, record, "running")
     seeds = options["seeds"]
-    folders = runs.seed_folders(run_dir, len(seeds))
-    summaries = []
-    folder = folders[0]
     previous = signal.signal(signal.SIGTERM, _stop_on_sigterm)
     try:
-        for k, (seed, folder) in enumerate(zip(seeds, folders), start=1):
-            if len(seeds) > 1:
-                click.echo(f"Seed {k} of {len(seeds)}: {seed} ({folder.name}/)")
-            # each seed's jobs and jobs.json go in its own folder
-            here = cluster if hpc is None else cluster.for_folder(folder)
-            with here as executor, execution.use(executor):
-                summary, candidates_by_round = hill_climb(
-                    inputs.samplers,
-                    inputs.annotators,
-                    seed_smiles=seed,
-                    n_rounds=options["n_rounds"],
-                    tolerance=options["tolerance"],
-                    checkpoint=folder,
-                )
-            write_results(summary, candidates_by_round, folder)
-            summaries.append(summary)
+        with cluster as executor, execution.use(executor):
+            summary, candidates_by_round = hill_climb(
+                inputs.samplers,
+                inputs.annotators,
+                list(seeds.values()),
+                n_rounds=options["n_rounds"],
+                tolerance=options["tolerance"],
+                checkpoint=run_dir,
+            )
+        write_results(summary, candidates_by_round, run_dir)
         elapsed = time.time() - start_time
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
         # a model that failed midway: the rounds before it are still results
         if hasattr(e, "partial"):
-            write_results(*e.partial, folder)
-            click.secho(f"Finished rounds written to {folder}", fg="yellow")
+            write_results(*e.partial, run_dir)
+            click.secho(f"Finished rounds written to {run_dir}", fg="yellow")
         runs.set_status(run_dir, record, "failed")
         runs.release_lock(run_dir)
         click.echo(f"Once fixed, continue it with `chemsampler resume {name}`.")
         sys.exit(1)
     except KeyboardInterrupt as e:
         click.secho("\nInterrupted! Saving partial results...", fg="yellow")
-        write_results(*getattr(e, "partial", (pd.DataFrame(), {})), folder)
+        write_results(*getattr(e, "partial", (pd.DataFrame(), {})), run_dir)
         runs.set_status(run_dir, record, "stopped")
         runs.release_lock(run_dir)
-        click.secho(f"Partial results written to {folder}", fg="yellow")
+        click.secho(f"Partial results written to {run_dir}", fg="yellow")
         click.echo(f"Continue it with `chemsampler resume {name}`.")
         sys.exit(0)
     finally:
@@ -124,7 +113,7 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     runs.release_lock(run_dir)
     if hpc is not None:
         cluster.clean_up()  # the jobs' copies on the cluster; this machine keeps all
-    _report(seeds, summaries, folders, elapsed, options["verbose"], run_dir)
+    _report(summary, elapsed, options["verbose"], run_dir)
 
 
 #: The command that fetches a local run's images.
@@ -153,24 +142,23 @@ def _note_images(record: dict, images: dict) -> None:
     record["images"] = now
 
 
-def _report(seeds, summaries, folders, elapsed: float, verbose: bool, run_dir) -> None:
-    for seed, summary, folder in zip(seeds, summaries, folders):
-        where = f" from {seed} ({folder.name}/)" if len(seeds) > 1 else ""
-        if summary.empty:
-            click.secho(f"No candidates were generated{where}.", fg="yellow")
+def _report(summary, elapsed: float, verbose: bool, run_dir) -> None:
+    for seed, rounds in summary.groupby("seed", sort=False):
+        better = rounds[rounds["is_new_best"].astype(bool)]
+        if better.empty:
+            click.secho(f"{seed}: could not be scored, not climbed.", fg="yellow")
             continue
         # the last round that improved: "better" depends on the primary's
         # direction, which `is_new_best` already applied (the last row is only
         # the last round's winner)
-        best = summary[summary["is_new_best"].astype(bool)].iloc[-1]
+        best = better.iloc[-1]
         click.secho(
-            f"Best candidate{where}: {best['smiles']} (round {best['round']}, "
+            f"Best candidate from {seed}: {best['smiles']} (round {best['round']}, "
             f"score={best['score']})",
             fg="green",
         )
         if not verbose:
-            click.secho("Each round's winner:", fg="cyan")
-            for _, row in summary.iterrows():
+            for _, row in rounds.iterrows():
                 mark = "  (new best)" if bool(row["is_new_best"]) else ""
                 click.secho(
                     f"  Round {int(row['round'])}: {row['score']:.4g}{mark}", fg="cyan"
@@ -219,13 +207,13 @@ def run_cmd(
     local: bool,
     verbose: bool,
 ) -> None:
-    """Generate and score candidates around each seed, round by round."""
+    """Generate and score candidates around the seeds, round by round."""
     from ...config import load_inputs
+    from ...optimize import name_seeds
     from ...project import PROJECT_FILE, Project, locate_project
     from ...utils.logging import logger
 
-    if not verbose:
-        logger.set_quiet_mode(True)
+    logger.set_quiet_mode(not verbose)
 
     try:
         root = locate_project(path)
@@ -234,8 +222,6 @@ def run_cmd(
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
         sys.exit(1)
-    if hpc is None:
-        click.secho(LOCAL_WARNING, fg="yellow")
     seeds = inputs.seeds
     if seed_smiles is not None:
         from rdkit import Chem
@@ -266,7 +252,7 @@ def run_cmd(
             "id": run_dir.name.rsplit("_", 1)[-1],
             "project": root.name,  # names its folder on the cluster
             "chemsampler_version": _chemsampler_version(),
-            "seeds": list(seeds),
+            "seeds": name_seeds(seeds),
             "n_rounds": n_rounds,
             "tolerance": tolerance,
             "hpc": hpc,

@@ -4,7 +4,6 @@ import pandas as pd
 import pytest
 
 from chemsampler.models.annotator import TanimotoAnnotator
-from chemsampler.models.sampler import SeedRequiredError
 from chemsampler.models.spec import AnnotatorSpec
 from chemsampler.optimize import annotate, hill_climb, write_results
 from chemsampler.utils.logging import logger
@@ -48,7 +47,7 @@ def test_stops_when_a_round_does_not_improve():
     ]
 
     summary, candidates_by_round = hill_climb(
-        generator, annotators, seed_smiles="CCO", n_rounds=5
+        generator, annotators, seeds="CCO", n_rounds=5
     )
 
     assert list(summary["round"]) == [0, 1, 2]
@@ -66,7 +65,7 @@ def test_respects_n_rounds_cap():
         )
     ]
 
-    summary, _ = hill_climb(generator, annotators, seed_smiles="CCO", n_rounds=2)
+    summary, _ = hill_climb(generator, annotators, seeds="CCO", n_rounds=2)
 
     assert list(summary["round"]) == [0, 1, 2]
     assert summary["is_new_best"].all()
@@ -83,10 +82,11 @@ def test_summary_has_expected_columns():
         )
     ]
 
-    summary, _ = hill_climb(generator, annotators, seed_smiles="CCO", n_rounds=1)
+    summary, _ = hill_climb(generator, annotators, seeds="CCO", n_rounds=1)
 
     assert list(summary.columns) == [
         "round",
+        "seed",
         "smiles",
         "score",
         "is_new_best",
@@ -104,12 +104,11 @@ def test_candidates_table_has_expected_columns():
         )
     ]
 
-    _, candidates_by_round = hill_climb(
-        generator, annotators, seed_smiles="CCO", n_rounds=1
-    )
+    _, candidates_by_round = hill_climb(generator, annotators, seeds="CCO", n_rounds=1)
 
     assert list(candidates_by_round[1].columns) == [
         "smiles",
+        "seed",
         "source",
         "score",
         "cutoff_satisfied",
@@ -127,7 +126,7 @@ def test_best_score_trajectory_is_non_decreasing():
         )
     ]
 
-    summary, _ = hill_climb(generator, annotators, seed_smiles="CCO", n_rounds=5)
+    summary, _ = hill_climb(generator, annotators, seeds="CCO", n_rounds=5)
 
     best_so_far = summary[summary["is_new_best"]]["score"]
     assert list(best_so_far) == sorted(best_so_far)
@@ -145,7 +144,7 @@ def test_tolerance_requires_margin_to_count_as_improvement():
     summary, _ = hill_climb(
         generator,
         annotators,
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=5,
         tolerance=0.1,
     )
@@ -154,36 +153,17 @@ def test_tolerance_requires_margin_to_count_as_improvement():
     assert list(summary["is_new_best"]) == [True, False]
 
 
-def test_seedless_first_round_is_unconditionally_the_new_best():
-    generator = StubGenerator([["CCC"]])
-    annotators = [
-        AnnotatorSpec(
-            "score",
-            StubAnnotator({"CCC": -5.0}),
-            cutoff=float("-inf"),
-            direction="higher",
-        )
-    ]
-
-    summary, candidates_by_round = hill_climb(generator, annotators, n_rounds=1)
-
-    assert list(summary["round"]) == [1]
-    assert summary.iloc[0]["is_new_best"] == True
-    assert 0 not in candidates_by_round
-    assert "tanimoto_to_seed" not in candidates_by_round[1].columns
+def test_a_run_needs_a_seed():
+    for none in ([], None):
+        with pytest.raises(ValueError, match="at least one seed"):
+            hill_climb(StubGenerator([]), _score_only({"CCO": 1.0}), none)
 
 
 def test_a_tanimoto_annotator_requires_a_seed():
-    annotators = [
-        AnnotatorSpec("score", StubAnnotator({"CCC": 1.0}), 0.0, "higher"),
-        AnnotatorSpec(
-            "tanimoto", TanimotoAnnotator(), 0.2, "higher", priority="guard-rail"
-        ),
-    ]
+    annotators = [AnnotatorSpec("tanimoto", TanimotoAnnotator(), 0.2, "lower")]
 
-    # refused before anything is generated: StubGenerator([]) fails if called
-    with pytest.raises(ValueError, match="tanimoto compares candidates with the seed"):
-        hill_climb(StubGenerator([]), annotators, seed_smiles=None)
+    with pytest.raises(ValueError, match="tanimoto compares molecules with the seeds"):
+        annotate("CCO", annotators)
 
 
 def test_a_run_maximizes_its_primary():
@@ -195,7 +175,7 @@ def test_a_run_maximizes_its_primary():
         )
     ]
 
-    summary, _ = hill_climb(generator, annotators, seed_smiles="CCO", n_rounds=2)
+    summary, _ = hill_climb(generator, annotators, seeds="CCO", n_rounds=2)
 
     assert list(summary["is_new_best"]) == [True, True, True]
     assert summary.iloc[-1]["smiles"] == "CCN"
@@ -207,7 +187,7 @@ def test_a_run_maximizes_its_primary():
 
 def test_hill_climb_rejects_empty_annotators():
     with pytest.raises(ValueError, match="empty"):
-        hill_climb(StubGenerator([]), [], seed_smiles="CCO")
+        hill_climb(StubGenerator([]), [], seeds="CCO")
 
 
 def test_hill_climb_rejects_reserved_annotator_id():
@@ -222,7 +202,7 @@ def test_hill_climb_rejects_reserved_annotator_id():
     ]
 
     with pytest.raises(ValueError, match="reserved"):
-        hill_climb(generator, annotators, seed_smiles="CCO")
+        hill_climb(generator, annotators, seeds="CCO")
 
 
 def test_a_run_takes_exactly_one_primary():
@@ -234,7 +214,7 @@ def test_a_run_takes_exactly_one_primary():
 
     # refused before anything is generated: StubGenerator([]) fails if called
     with pytest.raises(ValueError, match=r"one primary annotator only, got 2 \(a, b\)"):
-        hill_climb(StubGenerator([]), two, seed_smiles="CCO")
+        hill_climb(StubGenerator([]), two, seeds="CCO")
     with pytest.raises(ValueError, match="one primary annotator only"):
         annotate("CCO", two)
 
@@ -250,7 +230,7 @@ def test_an_improvement_counts_before_the_cutoff_is_met():
     ]
 
     summary, candidates_by_round = hill_climb(
-        generator, annotators, seed_smiles="CCO", n_rounds=1
+        generator, annotators, seeds="CCO", n_rounds=1
     )
 
     # the improvement (1.0 -> 2.0) is recorded although the cutoff (5.0) is not met
@@ -265,7 +245,7 @@ def test_meeting_the_cutoff_stops_the_run():
     annotators = [AnnotatorSpec("a", StubAnnotator(scores), 2.0, "higher")]
 
     summary, candidates_by_round = hill_climb(
-        generator, annotators, seed_smiles="CCO", n_rounds=5
+        generator, annotators, seeds="CCO", n_rounds=5
     )
 
     assert list(summary["round"]) == [0, 1]
@@ -284,7 +264,7 @@ def test_a_primary_without_a_cutoff_is_optimized(direction, caplog, verbose_logg
 
     with caplog.at_level("WARNING"):
         summary, candidates_by_round = hill_climb(
-            generator, annotators, seed_smiles="CCO", n_rounds=10
+            generator, annotators, seeds="CCO", n_rounds=10
         )
 
     # it climbs while a round improves, and stops at the first that does not
@@ -312,7 +292,7 @@ def test_a_candidate_the_primary_cannot_score_cannot_win():
     ]
 
     summary, candidates_by_round = hill_climb(
-        generator, annotators, seed_smiles="CCO", n_rounds=1
+        generator, annotators, seeds="CCO", n_rounds=1
     )
 
     round1 = candidates_by_round[1].set_index("smiles")
@@ -324,7 +304,7 @@ def test_a_round_the_primary_cannot_score_at_all_stops_the_run():
     annotators = [AnnotatorSpec("a", StubAnnotator({"CCO": 1.0}), 5.0, "higher")]
 
     summary, candidates_by_round = hill_climb(
-        StubGenerator([["CCC", "CCN"]]), annotators, seed_smiles="CCO", n_rounds=3
+        StubGenerator([["CCC", "CCN"]]), annotators, seeds="CCO", n_rounds=3
     )
 
     assert list(summary["round"]) == [0]
@@ -342,7 +322,7 @@ def test_a_lower_tanimoto_guard_rail_seeks_novelty():
         ),
     ]
 
-    summary, _ = hill_climb(generator, annotators, seed_smiles="CCO", n_rounds=1)
+    summary, _ = hill_climb(generator, annotators, seeds="CCO", n_rounds=1)
 
     # Both candidates clear the annotator cutoff equally, so the guard-rail
     # decides: methanol (0.2857) is too similar, naphthalene (0.0) wins.
@@ -361,7 +341,7 @@ def test_a_tanimoto_range_guard_rail_keeps_similar_but_not_identical():
     ]
 
     summary, candidates_by_round = hill_climb(
-        generator, annotators, seed_smiles="CCO", n_rounds=1
+        generator, annotators, seeds="CCO", n_rounds=1
     )
 
     # "CCO.O" (ethanol and water) is too close to the seed (0.857), naphthalene
@@ -377,7 +357,7 @@ def test_a_lower_tanimoto_primary_drives_the_search_away_from_the_seed():
         AnnotatorSpec("tanimoto", TanimotoAnnotator(), 0.1, "lower"),
     ]
 
-    summary, _ = hill_climb(generator, annotators, seed_smiles="CCO", n_rounds=1)
+    summary, _ = hill_climb(generator, annotators, seeds="CCO", n_rounds=1)
 
     assert summary.iloc[-1]["smiles"] == "c1ccc2ccccc2c1"
     assert summary.iloc[-1]["score"] == 0.0
@@ -390,39 +370,11 @@ def test_a_higher_tanimoto_primary_warns(caplog, verbose_logger):
         hill_climb(
             StubGenerator([["CO"], ["CO"]]),
             annotators,
-            seed_smiles="CCO",
+            seeds="CCO",
             n_rounds=1,
         )
 
     assert any("is the primary" in r.message for r in caplog.records)
-
-
-def test_a_tanimoto_annotator_is_scored_against_the_run_s_seed(monkeypatch):
-    from chemsampler.models import _rdkit_scores
-
-    seen = []
-    real = _rdkit_scores.score
-
-    def score(name, smiles_list, *args):
-        seen.append(list(args))
-        return real(name, smiles_list, *args)
-
-    monkeypatch.setattr(_rdkit_scores, "score", score)
-    annotators = [
-        AnnotatorSpec("score", StubAnnotator({"CCO": 1.0, "CO": 2.0}), 0.0, "higher"),
-        AnnotatorSpec(
-            "tanimoto", TanimotoAnnotator(), 0.0, "higher", priority="guard-rail"
-        ),
-    ]
-
-    _, candidates = hill_climb(
-        StubGenerator([["CO"]]), annotators, seed_smiles="CCO", n_rounds=1
-    )
-
-    assert seen == [["CCO"], ["CCO"]]  # the seed, then round 1
-    assert (
-        candidates[1]["tanimoto"].tolist() == candidates[1]["tanimoto_to_seed"].tolist()
-    )
 
 
 # --- annotate ------------------------------------------------------------
@@ -467,9 +419,7 @@ def test_round_table_sorted_descending_for_higher():
         )
     ]
 
-    _, candidates_by_round = hill_climb(
-        generator, annotators, seed_smiles="CCO", n_rounds=1
-    )
+    _, candidates_by_round = hill_climb(generator, annotators, seeds="CCO", n_rounds=1)
 
     assert list(candidates_by_round[1]["score"]) == [5.0, 3.0, 2.0]
 
@@ -483,9 +433,7 @@ def test_round_table_sorted_ascending_for_lower():
         )
     ]
 
-    _, candidates_by_round = hill_climb(
-        generator, annotators, seed_smiles="CCO", n_rounds=1
-    )
+    _, candidates_by_round = hill_climb(generator, annotators, seeds="CCO", n_rounds=1)
 
     assert list(candidates_by_round[1]["score"]) == [2.0, 3.0, 5.0]
 
@@ -524,7 +472,7 @@ def test_write_results_creates_output_dir_including_parents(tmp_path):
 
 
 class StubSimilarity:
-    """Returns one fixed set of neighbours per call; refuses to run without a seed."""
+    """Returns the same neighbours on every call."""
 
     model_id = "stub_sim"
 
@@ -533,8 +481,6 @@ class StubSimilarity:
         self.model_id = model_id
 
     def sample(self, seed_smiles):
-        if seed_smiles is None:
-            raise SeedRequiredError(f"{self.model_id} requires a seed molecule")
         return list(self._neighbours)
 
 
@@ -552,7 +498,7 @@ def test_similarity_candidates_join_the_generators_and_keep_provenance():
     summary, candidates_by_round = hill_climb(
         [StubGenerator([["CCC"]]), StubSimilarity(["CCN", "CCC"])],
         annotators,
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=1,
     )
 
@@ -570,23 +516,179 @@ def verbose_logger():
     logger.set_quiet_mode(previous)
 
 
-def test_similarity_is_skipped_with_a_warning_when_there_is_no_seed(
-    caplog, verbose_logger
-):
-    annotators = _score_only({"CCC": 2.0, "CCN": 3.0})
+# --- several seeds ----------------------------------------------------------------
 
-    with caplog.at_level("WARNING"):
-        _, candidates_by_round = hill_climb(
-            [StubGenerator([["CCC"]]), StubSimilarity(["CCN"])],
-            annotators,
-            n_rounds=1,
+
+class Neighbours:
+    """Proposes, for each molecule, the ones a table gives; records what it was asked."""
+
+    def __init__(self, table, model_id="near"):
+        self.model_id = model_id
+        self._table = table
+        self.asked = []
+
+    def sample(self, smiles):
+        self.asked.append(smiles)
+        return list(self._table.get(smiles, []))
+
+
+def test_each_seed_climbs_from_its_own_best_molecule():
+    # s0 improves twice, s1 never: its better candidate is s0's, not its own
+    near = Neighbours({"CCO": ["CCC"], "CCC": ["CCN"], "CO": ["CCl"]})
+    scores = {"CCO": 1.0, "CCC": 2.0, "CCN": 3.0, "CO": 1.5, "CCl": 1.0}
+
+    summary, tables = hill_climb(near, _score_only(scores), ["CCO", "CO"], n_rounds=2)
+
+    assert near.asked == ["CCO", "CO", "CCC"]  # s1 stopped after round 1
+    rows = summary[["round", "seed", "smiles", "is_new_best"]].values.tolist()
+    assert rows == [
+        [0, "s0", "CCO", True],
+        [0, "s1", "CO", True],
+        [1, "s0", "CCC", True],
+        [1, "s1", "CCl", False],
+        [2, "s0", "CCN", True],
+    ]
+    assert tables[0][["smiles", "seed"]].values.tolist() == [
+        ["CCO", "s0"],
+        ["CO", "s1"],
+    ]
+
+
+def test_a_round_is_one_table_seed_by_seed_best_first():
+    # "CCN" is proposed for both seeds, by both samplers for s0
+    a = Neighbours({"CCO": ["CCC", "CCN"], "CO": ["CCN"]}, "a")
+    b = Neighbours({"CCO": ["CCN"], "CO": ["CCl"]}, "b")
+    scores = {"CCO": 1.0, "CO": 1.0, "CCC": 2.0, "CCN": 3.0, "CCl": 4.0}
+
+    _, tables = hill_climb([a, b], _score_only(scores), ["CCO", "CO"], n_rounds=1)
+
+    assert tables[1][["smiles", "seed", "source"]].values.tolist() == [
+        ["CCN", "s0", "a|b"],
+        ["CCC", "s0", "a"],
+        ["CCl", "s1", "b"],
+        ["CCN", "s1", "a"],
+    ]
+
+
+def test_tanimoto_is_the_highest_to_any_seed_and_says_which():
+    # propan-1-ol is proposed for benzene (s0) but looks like ethanol (s1)
+    near = Neighbours({"c1ccccc1": ["CCCO"]})
+    annotators = [
+        *_score_only({"c1ccccc1": 1.0, "CCO": 1.0, "CCCO": 2.0}),
+        AnnotatorSpec(
+            "tanimoto", TanimotoAnnotator(), 0.4, "higher", priority="guard-rail"
+        ),
+    ]
+
+    summary, tables = hill_climb(near, annotators, ["c1ccccc1", "CCO"], n_rounds=1)
+
+    [row] = tables[1].to_dict("records")
+    assert row["seed"] == "s0" and row["nearest_seed"] == "s1"
+    assert row["tanimoto"] == pytest.approx(0.5, abs=0.1)
+    assert row["tanimoto_to_seed"] == 0.0
+    assert row["guardrails_satisfied"]  # near enough to one of the seeds
+    assert summary.iloc[-1]["smiles"] == "CCCO"
+    assert tables[0]["nearest_seed"].tolist() == ["s0", "s1"]
+    assert tables[0]["tanimoto"].tolist() == [1.0, 1.0]
+
+
+def test_a_molecule_that_cannot_be_scored_stays_in_the_table_and_cannot_win():
+    # a radical is a molecule like any other; "C1CC" cannot even be read
+    near = Neighbours({"CCO": ["C1CC", "[CH2]CO", "CCN"]})
+    annotators = [
+        *_score_only({"CCO": 1.0, "[CH2]CO": 5.0, "CCN": 2.0}),
+        AnnotatorSpec("tanimoto", TanimotoAnnotator(), 0.0, "higher", "guard-rail"),
+    ]
+
+    summary, tables = hill_climb(near, annotators, "CCO", n_rounds=1)
+
+    assert summary.iloc[-1]["smiles"] == "[CH2]CO"
+    broken = tables[1].iloc[-1]
+    assert broken["smiles"] == "C1CC" and not broken["guardrails_satisfied"]
+    for column in ("score", "tanimoto", "nearest_seed", "tanimoto_to_seed"):
+        assert pd.isna(broken[column])
+
+
+def test_a_candidate_that_is_one_of_the_seeds_is_dropped(caplog, verbose_logger):
+    # s1 is proposed for s0 written as its other tautomer: same InChIKey
+    hydroxy, oxo = "Oc1ccccn1", "O=c1cccc[nH]1"
+    near = Neighbours({"CCO": [oxo, "CCC"], "CCC": ["CCO", "CCN"], hydroxy: ["CCO"]})
+    scores = {"CCO": 1.0, hydroxy: 1.0, oxo: 9.0, "CCC": 2.0, "CCN": 3.0}
+
+    with caplog.at_level("INFO"):
+        summary, tables = hill_climb(
+            near, _score_only(scores), ["CCO", hydroxy], n_rounds=2
         )
 
-    assert candidates_by_round[1]["smiles"].tolist() == ["CCC"]
+    assert tables[1][["smiles", "seed"]].values.tolist() == [["CCC", "s0"]]
+    assert tables[2][["smiles", "seed"]].values.tolist() == [["CCN", "s0"]]
+    assert summary["smiles"].tolist()[2:] == ["CCC", "CCN"]
     assert any(
-        "stub_sim" in r.message and "requires a seed" in r.message
-        for r in caplog.records
+        "Round 1, s0: 1 candidate(s) dropped" in r.message for r in caplog.records
     )
+
+
+def test_a_tanimoto_of_at_most_1_accepts_a_look_alike_but_not_the_seed():
+    # Morgan bits ignore stereo: both hands of alanine score 1.0, and are not the
+    # same molecule
+    seed, other_hand = "C[C@H](N)C(=O)O", "C[C@@H](N)C(=O)O"
+    annotators = [
+        *_score_only({seed: 1.0, other_hand: 2.0}),
+        AnnotatorSpec("tanimoto", TanimotoAnnotator(), 1.0, "lower", "guard-rail"),
+    ]
+
+    summary, tables = hill_climb(
+        Neighbours({seed: [seed, other_hand]}), annotators, seed, n_rounds=1
+    )
+
+    assert tables[1]["smiles"].tolist() == [other_hand]
+    assert tables[1]["tanimoto"].tolist() == [1.0]
+    assert summary["smiles"].iloc[-1] == other_hand
+
+
+def test_two_seeds_cannot_be_the_same_molecule():
+    with pytest.raises(ValueError, match="seeds s0 and s2 are the same molecule"):
+        hill_climb(
+            StubGenerator([]),
+            _score_only({"CCO": 1.0}),
+            ["Oc1ccccn1", "CCO", "O=c1cccc[nH]1"],
+        )
+
+
+def test_a_seed_the_primary_cannot_score_is_left_out(caplog, verbose_logger):
+    near = Neighbours({"CCO": ["CCC"], "CO": ["CCN"]})
+    scores = {"CCO": 1.0, "CCC": 2.0, "CCN": 3.0}
+
+    with caplog.at_level("WARNING"):
+        summary, _ = hill_climb(near, _score_only(scores), ["CCO", "CO"], n_rounds=1)
+
+    assert near.asked == ["CCO"]
+    assert summary["is_new_best"].tolist() == [True, False, True]
+    assert any("s1: score could not score CO" in r.message for r in caplog.records)
+    with pytest.raises(ValueError, match="could not score any of the seeds"):
+        hill_climb(near, _score_only(scores), "CO")
+
+
+def test_a_resumed_run_of_several_seeds_ends_as_an_uninterrupted_one(tmp_path):
+    table = {"CCO": ["CCC"], "CCC": ["CCN"], "CO": ["CCl"], "CCl": ["CCBr"]}
+    scores = {"CCO": 0.1, "CCC": 1 / 3, "CCN": 0.7, "CO": 0.2, "CCl": 0.1 + 0.2}
+    annotators = [
+        *_score_only({**scores, "CCBr": 0.9}),
+        AnnotatorSpec("tanimoto", TanimotoAnnotator(), 0.0, "higher", "guard-rail"),
+    ]
+    seeds = ["CCO", "CO"]
+    whole, whole_tables = hill_climb(Neighbours(table), annotators, seeds, n_rounds=2)
+    hill_climb(Neighbours(table), annotators, seeds, n_rounds=1, checkpoint=tmp_path)
+
+    later = Neighbours(table)
+    summary, tables = hill_climb(
+        later, annotators, seeds, n_rounds=2, checkpoint=tmp_path
+    )
+
+    assert later.asked == ["CCC", "CCl"]  # round 2 only
+    pd.testing.assert_frame_equal(summary, whole, check_exact=True)
+    for n, saved in tables.items():
+        pd.testing.assert_frame_equal(saved, whole_tables[n], check_exact=True)
 
 
 # --- guard-rails --------------------------------------------------------------------
@@ -619,7 +721,7 @@ def test_guard_rail_blocks_the_best_primary_candidate():
     summary, candidates_by_round = hill_climb(
         StubGenerator([["CCN", "CCC"]]),
         annotators,
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=1,
     )
 
@@ -638,7 +740,7 @@ def test_guard_rails_do_not_count_toward_the_primary_cutoff():
     _, candidates_by_round = hill_climb(
         StubGenerator([["CCC"]]),
         annotators,
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=1,
     )
 
@@ -652,7 +754,7 @@ def test_guardrails_are_satisfied_when_there_are_none():
     _, candidates_by_round = hill_climb(
         StubGenerator([["CCC"]]),
         [_primary(PRIMARY_SCORES)],
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=1,
     )
 
@@ -670,7 +772,7 @@ def test_range_guard_rail_accepts_only_values_inside_and_never_missing_ones():
     summary, candidates_by_round = hill_climb(
         StubGenerator([["CCCC", "CCN", "CCC"]]),
         annotators,
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=1,
     )
 
@@ -692,7 +794,7 @@ def test_run_stops_when_every_candidate_breaks_a_guard_rail():
     summary, _ = hill_climb(
         StubGenerator([["CCN"]]),
         annotators,
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=3,
     )
 
@@ -704,7 +806,7 @@ def test_a_run_needs_at_least_one_primary_annotator():
         hill_climb(
             StubGenerator([["CCC"]]),
             [_guard(GUARD_SCORES, cutoff=0.5)],
-            seed_smiles="CCO",
+            seeds="CCO",
         )
 
 
@@ -718,7 +820,7 @@ def test_a_seed_that_breaks_a_guard_rail_only_warns(caplog, verbose_logger):
         summary, _ = hill_climb(
             StubGenerator([["CCC"]]),
             annotators,
-            seed_smiles="CCO",
+            seeds="CCO",
             n_rounds=1,
         )
 
@@ -745,7 +847,7 @@ def test_every_sampler_proposes_candidates():
             StubSimilarity(["CCCl", "CCC"], model_id="sim_b"),
         ],
         annotators,
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=1,
     )
 
@@ -757,7 +859,7 @@ def test_every_sampler_proposes_candidates():
 def test_a_run_needs_a_sampler():
     for none in ([], None):
         with pytest.raises(ValueError, match="at least one sampler"):
-            hill_climb(none, _score_only({"CCO": 1.0}), seed_smiles="CCO")
+            hill_climb(none, _score_only({"CCO": 1.0}), seeds="CCO")
 
 
 # --- a run stopped midway keeps its finished rounds -------------------------------
@@ -792,7 +894,7 @@ def test_a_run_stopped_midway_keeps_the_rounds_it_finished(error):
         hill_climb(
             generator,
             [_higher("score", {"CCO": 1.0, "CCC": 2.0})],
-            seed_smiles="CCO",
+            seeds="CCO",
             n_rounds=5,
         )
 
@@ -812,7 +914,7 @@ def test_a_stop_while_scoring_the_seed_has_no_rounds_to_keep():
     ]
 
     with pytest.raises(KeyboardInterrupt) as raised:
-        hill_climb(StubGenerator([["CCC"]]), annotators, seed_smiles="CCO")
+        hill_climb(StubGenerator([["CCC"]]), annotators, seeds="CCO")
 
     assert not hasattr(raised.value, "partial")
 
@@ -855,7 +957,7 @@ def _climb(case, generator, annotators, checkpoint):
     return hill_climb(
         generator,
         annotators,
-        seed_smiles="CCO",
+        seeds="CCO",
         n_rounds=4,
         checkpoint=checkpoint,
     )

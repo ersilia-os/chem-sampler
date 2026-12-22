@@ -54,7 +54,7 @@ class Scores:
 
 
 def test_each_step_of_a_round_reaches_the_executor_as_one_batch():
-    scores = {"CCO": 0.0, "CCN": 1.0, "CCC": 2.0}
+    scores = {"CCO": 0.0, "CO": 0.0, "CCN": 1.0, "CCC": 2.0}
     annotators = [
         AnnotatorSpec("a", Scores(scores), cutoff=float("-inf"), direction="higher"),
         AnnotatorSpec(
@@ -67,14 +67,14 @@ def test_each_step_of_a_round_reaches_the_executor_as_one_batch():
         hill_climb(
             [Generator(), Neighbours()],
             annotators,
-            seed_smiles="CCO",
+            ["CCO", "CO"],
             n_rounds=1,
         )
 
     assert recorder.batches == [
-        ("Round 0 · annotation", 2),  # both annotators score the seed together
-        ("Round 1 · sampling", 2),  # both samplers
-        ("Round 1 · annotation", 2),
+        ("Round 0 · annotation", 4),  # 2 seeds x 2 annotators
+        ("Round 1 · sampling", 4),  # 2 seeds x 2 samplers
+        ("Round 1 · annotation", 4),
     ]
 
 

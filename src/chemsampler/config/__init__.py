@@ -363,6 +363,8 @@ def _read_seed_csv(path: Path) -> tuple[str, ...]:
     """The SMILES of a `input.csv`, in order; blank rows are skipped."""
     from rdkit import Chem
 
+    from ..models._smiles import inchikey
+
     with open(path, newline="") as f:
         reader = csv.reader(f)
         check_header(path, next(reader, None), [SEED_COLUMN])
@@ -386,11 +388,13 @@ def _read_seed_csv(path: Path) -> tuple[str, ...]:
             raise ValueError(
                 f"{path.name} row {number}: RDKit cannot read the SMILES {smiles!r}"
             )
-        same = rows_of.setdefault(Chem.MolToSmiles(mol), [])
+        key = inchikey(smiles) or Chem.MolToSmiles(mol)
+        same = rows_of.setdefault(key, [])
         same.append(number)
         if len(same) > 1:
             raise ValueError(
-                f"{path.name}: rows {same[0]} and {number} are the same molecule"
+                f"{path.name}: rows {same[0]} and {number} are the same molecule "
+                f"({key})"
             )
         seeds.append(smiles)
     return tuple(seeds)

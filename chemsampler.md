@@ -58,7 +58,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    property before they know a seed. For each annotator the user names,
    collect:
    - `source` and `model` — `ersilia` with a Hub annotation model id, or
-     `rdkit` with `mw`, `qed` or `tanimoto` (similarity to the seed, see step 5).
+     `rdkit` with `mw`, `qed` or `tanimoto` (similarity to the seeds, see step 5).
    - `cutoff` — the threshold value, or `min-max` for a range.
    - `direction` — `higher`, `lower`, or `range` (a range is only valid for a
      guard-rail; `higher`/`lower` take a single number).
@@ -119,17 +119,21 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    — never write a SMILES from memory (see `CLAUDE.md`) — and show the user
    what it resolved to so they can confirm it is the compound they meant. They
    go in the project's `input/input.csv` (header `smiles`, one SMILES per row).
-   With several, each seed is climbed in turn, in its own folder of the run
-   (`seed1/`, `seed2/`, ...), so the run takes about that many times longer.
+   They are named `s0`, `s1`, ... in order. Each is tried with every sampler, on its
+   own, so a round sends seeds x samplers jobs to the cluster; with `--local` the run
+   takes about as many times longer as there are seeds.
    `run --seed-smiles` gives a single seed instead of the file.
 
 5. **Tanimoto constraint (optional).** Ask
-   whether to bound similarity to the seed at all, and if so add a row
-   `rdkit,tanimoto,<cutoff>,<direction>,guard-rail` to `annotators.csv`
+   whether to bound similarity to the seeds at all (the value is the highest to any of
+   them). `init` writes `rdkit,tanimoto,,1,lower,guard-rail`, which accepts any
+   similarity; candidates identical to a seed (same InChIKey) are always dropped. To
+   bound it, change that row to
+   `rdkit,tanimoto,,<cutoff>,<direction>,guard-rail` in `annotators.csv`
    (`higher` = stay at least this similar; `lower` = novelty-seeking, stay at
    most this similar; `range` = both, e.g. `0.4-0.9`). It can also be a
-   primary (`lower` drives the search away from the seed; `higher` cannot
-   improve on the seed's 1.0). Run it through the feasibility check from step 2 — it's always
+   primary (`lower` drives the search away from the seeds; `higher` cannot
+   improve on a seed's 1.0). Run it through the feasibility check from step 2 — it's always
    `[0, 1]`.
    Collected here, before generator selection, because it directly
    constrains which generators make sense to use next.
@@ -268,7 +272,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
     summary, e.g.:
     - Total number of candidates generated (across all samplers, that round).
     - Per sampler: how many candidates it contributed; for any sampler
-      that contributed 0 (chemsampler already logs a warning for this),
+      that contributed 0 for a seed (`run --verbose` warns about it),
       say so explicitly and explain why if known (e.g. a generator that
       only accepts certain scaffold types, or the seed being outside its
       working range) rather than silently omitting it.

@@ -19,7 +19,7 @@ from pathlib import Path
 import click
 import pandas as pd
 
-from ..execution import Ran
+from ..execution import Ran, seed_id
 from .jobs import Job, stage_folder, write_model_job, write_script_job
 from .profiles import Profile, load_profile
 from .slurm import DONE, FAILED, PENDING, RUNNING, Cluster, ClusterImages, sbatch_argv
@@ -52,7 +52,7 @@ RECORD_FILE = "jobs.json"
 def _stage_number(label: str) -> int | None:
     """A step's place in the run, from its label alone: the same on every attempt.
 
-    Round r's sampling is 2r and its annotation 2r + 1 (the seed's is 1).
+    Round r's sampling is 2r and its annotation 2r + 1 (the seeds' is 1).
     """
     found = re.fullmatch(r"Round (\d+) · (sampling|annotation)", label)
     if found is None:
@@ -64,20 +64,20 @@ class SlurmExecutor:
     """
     Send every model call to a Slurm cluster as a job (see `chemsampler.execution`).
 
-    Calls made side by side through `map` become parallel jobs, and each waits
-    for its own. All of them are checked together, every 10 s in a step's first
-    5 min and every 60 s after, and a line says how many are pending, running and done whenever that changes. A
-    job that fails stops the run. Leaving the `with` block on any exception,
-    Ctrl-C included, cancels every job still on the cluster. `jobs.json` in the
-    run folder records every job.
+    Calls made side by side through `map` become parallel jobs, one per seed and
+    model, and each waits for its own. All of them are checked together, every
+    10 s in a step's first 5 min and every 60 s after, and a line says how many
+    are pending, running and done whenever that changes. A job that fails stops
+    the run. Leaving the `with` block on any exception, Ctrl-C included, cancels
+    every job still on the cluster. `jobs.json` in the run folder records every
+    job.
 
     Parameters
     ----------
     profile : Profile
         The cluster profile.
     run_dir : str or Path
-        The folder the jobs' folders go in (its `jobs/`), with `jobs.json`: one
-        seed's folder of the run (see `for_folder`).
+        The run's folder: the jobs' folders go in its `jobs/`, beside `jobs.json`.
     there : str
         The same folder on the cluster, in the profile's `work`: the jobs'
         folders are copied there and run from there.
@@ -165,21 +165,6 @@ class SlurmExecutor:
         self._write_record()
 
     # --- the run's lifetime ---------------------------------------------------------
-
-    def for_folder(self, folder) -> "SlurmExecutor":
-        """
-        A new executor on the same profile and cluster whose jobs, and
-        `jobs.json`, go in `folder` (one seed's folder of the run).
-        """
-        executor = SlurmExecutor(
-            self.profile,
-            folder,
-            there=self._there(folder),
-            cluster=self.cluster,
-            say=self.say,
-        )
-        executor.images = self.images
-        return executor
 
     def clean_up(self) -> None:
         """Delete this folder's copy on the cluster (the run is over)."""
@@ -307,11 +292,13 @@ class SlurmExecutor:
     def _new_job(self, model_id: str) -> Job:
         with self._lock:
             base = stage_folder(self.run_dir, self._number, self._label)
-            folder, n = base / model_id, 2
-            while folder.exists():  # a model called twice in one step (chunks)
-                folder, n = base / f"{model_id}-{n}", n + 1
+            seed = seed_id()
+            name = model_id if seed is None else f"{seed}-{model_id}"
+            folder, n = base / name, 2
+            while folder.exists():  # a model called twice on one seed (chunks)
+                folder, n = base / f"{name}-{n}", n + 1
             folder.mkdir(parents=True)
-            return Job(stage=self._label, model_id=model_id, folder=folder)
+            return Job(self._label, model_id, folder, seed)
 
     def _run(self, job: Job) -> None:
         there = self._there(job.folder)
@@ -352,7 +339,7 @@ class SlurmExecutor:
             if time.monotonic() > deadline:
                 why = f" ({error})" if error else ""
                 raise RuntimeError(
-                    f"{job.model_id}: Slurm job {job.job_id} completed but its output "
+                    f"{job.what}: Slurm job {job.job_id} completed but its output "
                     f"never appeared in {there}{why}; see {job.folder / 'slurm.err'}"
                 )
             if self._stop.wait(_OUTPUT_RETRY_SECONDS):
@@ -395,9 +382,7 @@ class SlurmExecutor:
             if state is None:
                 job.unknown_since = job.unknown_since or time.monotonic()
                 if time.monotonic() - job.unknown_since >= _UNKNOWN_SECONDS:
-                    self._fail(
-                        f"{job.model_id}: Slurm no longer knows job {job.job_id}"
-                    )
+                    self._fail(f"{job.what}: Slurm no longer knows job {job.job_id}")
                 continue
             job.unknown_since, job.state = None, state
             if state.category == FAILED:
@@ -418,7 +403,7 @@ class SlurmExecutor:
             pass
         on = f" on {state.node}" if state.node else ""
         message = (
-            f"{job.model_id}: Slurm job {job.job_id} ended {state.state}{on} "
+            f"{job.what}: Slurm job {job.job_id} ended {state.state}{on} "
             f"(exit code {state.exit_code or '?'}); log: {log}"
         )
         try:

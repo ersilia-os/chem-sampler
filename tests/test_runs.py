@@ -102,15 +102,3 @@ def test_a_run_is_found_by_its_id(tmp_path):
     (tmp_path / "2026-11-03_09-00-00_7c01de" / runs.RECORD_FILE).write_text("{}")
     with pytest.raises(ValueError, match="the id of several runs"):
         runs.find_run(tmp_path, "7c01de")
-
-
-def test_seed_folders_are_numbered_so_that_they_sort_in_order(tmp_path):
-    assert [p.name for p in runs.seed_folders(tmp_path, 3)] == [
-        "seed1",
-        "seed2",
-        "seed3",
-    ]
-    twelve = [p.name for p in runs.seed_folders(tmp_path, 12)]
-    assert twelve[0] == "seed01" and twelve[-1] == "seed12"
-    assert twelve == sorted(twelve)
-    assert runs.seed_folders(tmp_path, 1) == [tmp_path / "seed1"]

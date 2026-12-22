@@ -25,13 +25,18 @@ object takes a `version` key.
 ## Seeds
 
 `run` needs a seed: the molecules in `input.csv`, or the one SMILES of
-`--seed-smiles`, which overrides the file (with a note). Each seed is climbed in
-turn, as if it were a run of its own, in its own folder of the run: `seed1/`,
-`seed2/`, ... (zero-padded from 10 seeds on), each with its `round<n>.csv`,
-`summary.csv` and, on a cluster, its `jobs/` and `jobs.json`. A stopped run
-resumes in the seed it was in; the seeds before it are only read back. A SMILES
+`--seed-smiles`, which overrides the file (with a note). They are named `s0`, `s1`,
+`s2`, ... in the file's order, and those ids are in every table, in `inputs.json` and
+in the jobs' names. Every seed is tried with every sampler, on its own: they share
+the rounds, not their candidates. A seed the primary cannot score is reported and
+left out after round 0. A SMILES
 RDKit cannot read, one with a space in it (RDKit would read the rest as a
-name), or the same molecule twice is refused. `init` writes one with ibuprofen.
+name), or the same molecule twice (the same InChIKey, however it is written) is refused.
+`init` writes one with ibuprofen.
+
+No candidate is ever one of the seeds: one with the InChIKey of any seed is dropped
+before it is scored. The InChIKey tells stereoisomers and salts apart, so those of a
+seed are candidates like any other.
 
 ## Samplers
 
@@ -60,11 +65,14 @@ Only the primary can leave it empty: it then has no cutoff and is simply optimiz
 `priority` is `primary` (optimized; exactly one) or `guard-rail` (a constraint every
 winner must satisfy).
 
-`tanimoto` is the similarity of each candidate to the seed of its climb (Morgan
-fingerprints, radius 2, 2048 bits; the seed itself scores 1.0).
-As a guard-rail it keeps candidates near the seed (`0.4,higher`), away from it
-(`0.6,lower`) or both (`0.4-0.9,range`); as a primary, `lower` pushes the search
-away from the seed. `mw`, `qed` and `tanimoto` are computed by chemsampler
+`tanimoto` is each candidate's highest similarity to any of the seeds (Morgan
+fingerprints, radius 2, 2048 bits; a seed itself scores 1.0), and `nearest_seed` in
+the tables says which seed that is. The similarity to the candidate's own seed is
+always there too, as `tanimoto_to_seed`.
+As a guard-rail, `1,lower` (what `init` writes) accepts any similarity and only reports
+it. Other cutoffs keep candidates near one of the seeds (`0.4,higher`), away from
+all of them (`0.6,lower`) or both (`0.4-0.9,range`); as a primary, `lower` pushes the
+search away from the seeds. `mw`, `qed` and `tanimoto` are computed by chemsampler
 itself, with the RDKit it pins, on the machine that drives the run, also for a
 cluster run: nothing to fetch, and the same values everywhere. `column` (a multi-output Hub model) is optional.
 

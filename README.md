@@ -48,9 +48,9 @@ my-run/                       ~/.chemsampler/        chemsampler's folder ($CHEM
 commands need only the project. They work anywhere
 inside it, or on any project with `-p PATH`. Each run writes a folder under
 `runs/`, named by when it started and a short id (`2026-12-21_14-54-46_a3f9c2`),
-with an `inputs.json` of the models and the options it ran with, and one
-folder per seed (`seed1/`, `seed2/`, ...: the seeds are climbed one after
-another) with its `summary.csv` and one `round<n>.csv` per round. `inputs.json`
+with an `inputs.json` of the models and the options it ran with, one
+`round<n>.csv` per round, and a `summary.csv` of each seed's best molecule in each
+round. `inputs.json`
 also records the image each model ran from: its exact release and sha256. A
 project can be copied or moved: `chemsampler.json` names its folders relative
 to itself.
@@ -97,7 +97,7 @@ Three files in the project's `input/` folder:
 
 | File | Columns | What it holds |
 |---|---|---|
-| `input.csv` | `smiles` | the starting molecules (seeds), one per row; each is climbed in turn (`run --seed-smiles` gives one instead) |
+| `input.csv` | `smiles` | the starting molecules (seeds), one per row: `s0`, `s1`, ... in order (`run --seed-smiles` gives one instead) |
 | `samplers.csv` | `model,version` | the models that propose molecules, at least one: generative models and similarity searches in a library, in any mix |
 | `annotators.csv` | `source,model,version,cutoff,direction,priority` | the models or RDKit functions that score molecules |
 
@@ -106,21 +106,49 @@ Exactly one annotator is **primary**, the one optimized; every other one is a
 primary's cutoff is optional: left empty, it is maximised or minimised (its
 `direction`) until a round does not improve. Any annotator can
 be either, including the RDKit ones: `mw`, `qed` and
-`tanimoto`, the similarity to the seed of each climb (e.g. `rdkit,tanimoto,0.4,higher,guard-rail`
-keeps candidates near it). Every model is checked against a bundled catalog of what
-the Hub currently labels for each role, which works offline. The exact columns, the
-project file and the catalog are in [docs/inputs.md](docs/inputs.md); how a round
-picks its winner, and the Python API, in [docs/python.md](docs/python.md).
+`tanimoto`, the highest similarity to any of the seeds. `init` limits it to at most 1,
+which accepts everything and reports the value; `rdkit,tanimoto,,0.4,higher,guard-rail`
+would keep candidates near at least one seed. Every model is checked against a bundled
+catalog of what the Hub currently labels for each role, which works offline. The exact
+columns, the project file and the catalog are in [docs/inputs.md](docs/inputs.md); how
+a round picks its winner, and the Python API, in [docs/python.md](docs/python.md).
+
+## What a run does
+
+1. **Round 0:** the seeds are scored by every annotator.
+2. **Round 1:** every seed goes to every sampler, and every molecule they propose is
+   scored by every annotator.
+3. **Later rounds:** the same, from each seed's best molecule so far. Seeds do not
+   mix: each one advances with its own candidates, and stops when it no longer
+   improves (or meets the primary's cutoff, or the rounds run out).
+
+`round<n>.csv` has one row per seed and molecule:
+
+| Column | What it holds |
+|---|---|
+| `smiles` | the molecule |
+| `seed` | the seed it was reached from (`s0`) |
+| `source` | the sampler that proposed it (`a\|b` if several did) |
+| one per annotator | its value, empty if it could not be computed |
+| `nearest_seed` | with a `tanimoto` annotator: the seed that value is about, of all the seeds |
+| `cutoff_satisfied`, `guardrails_satisfied` | whether it meets the primary's cutoff, and every guard-rail |
+| `tanimoto_to_seed` | its similarity to its own `seed` |
+
+A candidate that is one of the seeds (same InChIKey) is dropped before it is scored,
+whichever seed it came from, and all seeds must be different molecules.
+A molecule that an annotator cannot score stays in the table with an empty value,
+and is never taken to the next round. A sampler that proposes nothing for a seed is
+only reported with `run --verbose`.
 
 ## Running on a cluster
 
-`chemsampler run` sends every model of a round to a Slurm cluster as its own job
-(`--local` runs them here instead: supported, but slow): the samplers side by
-side, then, once their candidates are put together, one job per Hub annotator
-(`mw`, `qed` and `tanimoto` are computed here). The terminal waits, checking every
-10 s (every 60 s once a step passes 5 minutes), and says how many jobs are pending, running and done; each round is ranked as a
-local run would rank it. Ctrl-C cancels the run's jobs and keeps the rounds
-already finished.
+`chemsampler run` sends a round to a Slurm cluster, one job per seed and model:
+every seed with every sampler, side by side, then, once those are done, every
+seed's candidates with every Hub annotator (`mw`, `qed` and `tanimoto` are computed
+here). With `--local`, all of that runs here instead, one after another, which may be
+slow. The terminal waits, checking every 10 s (every 60 s once a step passes 5
+minutes), and says how many jobs are pending, running and done. Ctrl-C cancels the
+run's jobs and keeps the rounds already finished.
 
 chemsampler, the project and its results stay on your machine: it reaches the
 cluster over `ssh`, copying each job's files there and its output back. The

@@ -35,7 +35,7 @@ def test_scores_every_molecule(annotator):
 def test_chunks_large_inputs(annotator, monkeypatch):
     monkeypatch.setattr("chemsampler.models.hub_annotator._MAX_CHUNK", 3)
 
-    scores = annotator.score(["A", "B", "C", "D", "E", "F", "G"])
+    scores = annotator.score(["C" * n for n in range(1, 8)])
 
     assert len(scores) == 7
     assert [len(c) for c in annotator._hub_model.calls] == [3, 3, 1]
@@ -52,15 +52,15 @@ def test_null_scores_are_dropped_and_warned(annotator, caplog):
     class NullableFakeHubModel(FakeHubModel):
         def run(self, smiles_list):
             df = super().run(smiles_list)
-            df.loc[df["smiles"] == "bad", "score"] = None
+            df.loc[df["smiles"] == "CC", "score"] = None
             return df
 
     annotator._hub_model = NullableFakeHubModel("fake-model")
 
     with caplog.at_level("WARNING"):
-        scores = annotator.score(["ok", "bad"])
+        scores = annotator.score(["C", "CC"])
 
-    assert scores == {"ok": 2.0}
+    assert list(scores) == ["C"]
     assert any("1 of 2" in r.message for r in caplog.records)
 
 
@@ -69,3 +69,15 @@ def test_rejects_similarity_model(monkeypatch):
 
     with pytest.raises(ValueError, match="HubSampler"):
         HubAnnotator("eos8nyg", "v1")
+
+
+def test_a_smiles_rdkit_cannot_read_is_not_sent_and_has_no_score(annotator):
+    scores = annotator.score(["CCO", "C1CC", "[CH2]C"])
+
+    assert annotator._hub_model.calls == [["CCO", "[CH2]C"]]  # a radical is sent
+    assert list(scores) == ["CCO", "[CH2]C"]
+
+
+def test_nothing_readable_means_no_call_at_all(annotator):
+    assert annotator.score(["C1CC"]) == {}
+    assert annotator._hub_model.calls == []

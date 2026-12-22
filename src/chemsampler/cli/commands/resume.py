@@ -51,10 +51,11 @@ def resume_cmd(path: str | None, run: str | None) -> None:
                 f"{run_dir.name} was made by an older chemsampler, before runs had "
                 "one primary annotator and new output columns: start it again"
             )
-        if "seeds" not in record["run"]:
+        seeds_by_id = isinstance(record["run"].get("seeds"), dict)
+        if not seeds_by_id:
             raise ValueError(
-                f"{run_dir.name} was made by an older chemsampler, before each "
-                "seed had its own folder: start it again"
+                f"{run_dir.name} was made by an older chemsampler, before all "
+                "seeds shared each round: start it again"
             )
         if "path_to_envs" in record:
             raise ValueError(
@@ -67,8 +68,7 @@ def resume_cmd(path: str | None, run: str | None) -> None:
                 "generators and similarity models were one list of samplers: start "
                 "it again"
             )
-        if not record["run"]["verbose"]:
-            logger.set_quiet_mode(True)
+        logger.set_quiet_mode(not record["run"]["verbose"])
         record["run"].setdefault("project", root.name)  # runs before run ids
         # the inputs as the run found them, not as the project has them now
         inputs = load_inputs(
