@@ -226,8 +226,8 @@ def search(
             state.start(table)
             saved.write(0, table, state)
         else:
-            logger.info("Round 0: the seeds' scores, from round0.csv")
-            state.start(table)
+            logger.detail("Round 0: the seeds' scores, from round0.csv")
+            state.start(table, say=False)
         partial = state.result()
         if not state.seeds_to_run(1):
             raise ValueError(
@@ -246,8 +246,8 @@ def search(
                 saved.write(number, table, state)
             else:
                 _check_same(plan, attempts, number, saved)
-                logger.info(f"Round {number}: from round{number}.csv")
-                state.take(number, table, attempts)
+                logger.detail(f"Round {number}: from round{number}.csv")
+                state.take(number, table, attempts, say=False)
             partial = state.result()
             stopped = state.why_stop(number)
             if stopped:
@@ -375,8 +375,8 @@ class _State:
 
     # --- taking in a round ---
 
-    def start(self, table: pd.DataFrame) -> None:
-        """Round 0's table: the inputs, scored."""
+    def start(self, table: pd.DataFrame, say: bool = True) -> None:
+        """Round 0's table: the inputs, scored. `say` it, unless it was read back."""
         self.tables[0] = table
         rows = table.to_dict("records")
         for row in rows:
@@ -391,7 +391,8 @@ class _State:
                 from_sampler=None,
                 input=seed,
             )
-            self._say_input(row, score)
+            if say:
+                self._say_input(row, score)
         passing = [row for row in rows if self._passes(row)]
         scored = [r for r in rows if not math.isnan(r[self.primary.annotator_id])]
         best = self._first(passing or scored)
@@ -401,7 +402,13 @@ class _State:
             self._summary_row(0, best, bool(passing), (0, 0, 0), len(rows), len(rows))
         )
 
-    def take(self, number: int, table: pd.DataFrame, attempts: list[dict]) -> None:
+    def take(
+        self,
+        number: int,
+        table: pd.DataFrame,
+        attempts: list[dict],
+        say: bool = True,
+    ) -> None:
         """A round's table, and the attempts (seed, sampler, state) that gave it."""
         plan = self._plan
         self.tables[number] = table
@@ -453,7 +460,8 @@ class _State:
                 sum(bool(new) for new in unique.values()),
             )
         )
-        self._say_round(before)
+        if say:
+            self._say_round(before)
 
     def _take_attempt(self, number: int, attempt: dict, given: dict) -> None:
         """Add an attempt to its pair, and its line to `pairs.csv`."""

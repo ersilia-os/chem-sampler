@@ -272,8 +272,10 @@ When unsure whether something is the user's call, treat it as theirs and ask.
     The same applies to the baseline check in step 6 and to any follow-up
     round from step 11. A run that stopped (Ctrl-C, a failed model, a closed
     terminal) is not started over: `chemsampler resume [RUN]` continues it
-    from its finished rounds, with the options it started with. Offer that,
-    with the same go-ahead, rather than a new `run`.
+    from its finished rounds, with the options it started with. A finished
+    one goes on with `--n-rounds N` (rounds in all) or, if it ended for lack
+    of improvement, `--max-stale-rounds N`. Offer that, with the same
+    go-ahead, rather than a new `run`.
 
 11. **Report the result and check generator performance.** Don't just dump
     the CSVs — interpret them into a short, structured summary, e.g.:
@@ -289,8 +291,8 @@ When unsure whether something is the user's call, treat it as theirs and ask.
       useful for the user to know which model is the bottleneck when
       iterating.
     - A concrete recommendation: is another run worth it, and with what (e.g. "still
-      improving when it reached its rounds, far from the cutoff — start one from the best
-      candidates, with more rounds" vs. "no improvement for 3 rounds — change the
+      improving when it reached its rounds, far from the cutoff — let it go on
+      with `resume --n-rounds N`" vs. "no improvement for 3 rounds — change the
       samplers, or stop here")? This is a suggestion; it is the user's call.
 
     Point to the per-round CSVs for full detail rather than reproducing

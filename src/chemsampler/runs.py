@@ -7,12 +7,16 @@ stopped in any way, even killed, continues with `chemsampler resume` from what i
 there.
 """
 
+import csv
+import dataclasses
 import json
 import os
 import shutil
 import socket
+from dataclasses import dataclass
 from pathlib import Path
 
+from .settings import Settings
 from .utils.jsonfile import read_object
 
 RECORD_FILE = "inputs.json"
@@ -24,6 +28,9 @@ INPUT_FILES = ("seeds.csv", "samplers.csv", "annotators.csv")
 
 #: Who is running the run right now: host, process and Slurm job.
 LOCK_FILE = "run.lock"
+
+#: How many runs a message lists at most.
+_LISTED = 10
 
 
 def start(run_dir, input_dir, record: dict) -> None:
@@ -51,6 +58,97 @@ def set_status(run_dir, record: dict, status: str) -> None:
     """Record how the run stands: running, finished, stopped or failed."""
     record["run"]["status"] = status
     write_record(run_dir, record)
+
+
+@dataclass(frozen=True)
+class Progress:
+    """
+    How far a run got.
+
+    Parameters
+    ----------
+    rounds : int
+        The rounds it finished, round 0 (the inputs) not counted.
+    stale : int
+        The most of them in a row that brought no improvement.
+    best : float or None
+        The best score so far, that of the best input included.
+    """
+
+    rounds: int
+    stale: int
+    best: float | None
+
+
+def progress(run_dir) -> Progress:
+    """Read how far a run got from its tables."""
+    folder, rounds = Path(run_dir), 0
+    while (folder / f"round{rounds + 1}.csv").is_file():
+        rounds += 1
+    longest, streak, best = 0, 0, None
+    if (folder / "summary.csv").is_file():
+        with open(folder / "summary.csv", newline="") as f:
+            for row in csv.DictReader(f):
+                if int(row["round"]) > rounds:  # its table was never saved
+                    break
+                if row["is_new_best"] == "True":
+                    best, streak = float(row["score"]), 0
+                elif row["round"] != "0":
+                    streak += 1
+                    longest = max(longest, streak)
+    return Progress(rounds, longest, best)
+
+
+def why_too_old(run_dir, record: dict) -> str | None:
+    """Why this chemsampler cannot continue a run an older one made, or None."""
+    run_dir, run = Path(run_dir), record.get("run", {})
+    if not (run_dir / INPUT_FOLDER).is_dir() or "status" not in run:
+        return (
+            f"{run_dir} was made before chemsampler could resume runs: it has no "
+            "copy of its inputs"
+        )
+    names = [field.name for field in dataclasses.fields(Settings)]
+    if any(run.get(k) is not None for k in ("tanimoto_cutoff", "original_seed_smiles")):
+        why = (
+            "with --tanimoto-cutoff or --original-seed-smiles, which runs no longer "
+            "take (a Tanimoto limit is now an annotator, rdkit,tanimoto)"
+        )
+    elif "mode" in run:
+        why = "before runs had one primary annotator and new output columns"
+    elif not isinstance(run.get("seeds"), dict):
+        why = "before all seeds shared each round"
+    elif "path_to_envs" in record:
+        why = "whose models ran from clones and conda environments"
+    elif any(name not in run for name in names):
+        why = "before runs rated seed-sampler pairs"
+    elif "max_seed_tanimoto" in run:
+        why = "before tanimoto compared compounds with all the seeds so far"
+    elif "samplers" not in record:
+        why = "before generators and similarity models were one list of samplers"
+    else:
+        return None
+    return f"{run_dir.name} was made by an older chemsampler, {why}: start it again"
+
+
+def describe(run_dir) -> str:
+    """A run in one line: its id, how it stands, its rounds and its best score."""
+    try:
+        record = read_record(run_dir)
+        run = record.get("run", {})
+        name, status = run.get("id") or Path(run_dir).name, run.get("status")
+        if why_too_old(run_dir, record):
+            return f"{name}  {status or 'unknown'}, made by an older chemsampler"
+        if status == "running":  # as a killed run still says
+            try:
+                check_lock(run_dir)
+                status = "stopped"
+            except ValueError:
+                pass
+        so_far = progress(run_dir)
+    except (ValueError, KeyError, OSError):
+        return f"{Path(run_dir).name}  cannot be read"
+    line = f"{name}  {status}, {so_far.rounds} of {run['n_rounds']} rounds"
+    return line if so_far.best is None else f"{line}, best {so_far.best:.4g}"
 
 
 def list_runs(runs_dir) -> list[Path]:
@@ -101,9 +199,14 @@ def find_run(runs_dir, name: str | None = None) -> Path:
             raise ValueError(
                 f"{name} is the id of several runs: " + ", ".join(p.name for p in found)
             )
+    runs = list_runs(folder)[::-1]
+    if not runs:
+        raise ValueError(f"{name} is not a run: there are none in {folder} yet")
     raise ValueError(
-        f"{name} is not a run (no {RECORD_FILE} in it, nor in {folder}, and no "
-        "run there has that id)"
+        f"{name} is not a run: nothing in {folder} has that name or id. "
+        + ("Its runs" if len(runs) <= _LISTED else f"Its last {_LISTED} runs")
+        + ", latest first:"
+        + "".join(f"\n  {describe(path)}" for path in runs[:_LISTED])
     )
 
 

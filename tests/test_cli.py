@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 from click.testing import CliRunner
 
-from chemsampler import config, store
+from chemsampler import config, runs, store
 from chemsampler.cli import cli
 from chemsampler.hub import catalog
 from chemsampler.settings import Settings
@@ -437,7 +437,10 @@ def test_a_stopped_run_resumes_to_what_an_uninterrupted_run_gives(
     resumed = _resume(root, run_id)
 
     assert resumed.exit_code == 0, resumed.output
-    assert f"Resuming {_run_dir(root).name} (stopped)." in resumed.output
+    where = "rounds 1-2 done, continuing with round 3 of 3"
+    assert f"Resuming {run_id}: {where}." in resumed.output
+    assert "Round 3: best" in resumed.output  # those done are not told again
+    assert "Round 2" not in resumed.output and "Round 0" not in resumed.output
     assert left == []  # only round 3 ran a model
     assert _status(root) == "finished"
     _same_results(_run_dir(whole), _run_dir(root))
@@ -495,6 +498,90 @@ def test_a_finished_run_is_not_run_again(tmp_path, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "already finished" in result.output
+
+
+def test_a_finished_run_given_more_rounds_is_as_one_that_had_them(
+    tmp_path, monkeypatch
+):
+    whole = _generator_project(tmp_path / "whole")
+    _script(monkeypatch, *HEAVIER)
+    _three_rounds(whole)
+    root = _generator_project(tmp_path / "short")
+    left = _script(monkeypatch, *HEAVIER)
+    _run(root, *ONE_CALL, "--n-rounds", "2")
+    run_id = _run_dir(root).name.rsplit("_", 1)[-1]
+
+    again = _resume(root)
+    enough = _resume(root, "--n-rounds", "2")
+
+    assert f"`chemsampler resume {run_id} --n-rounds 7`" in again.output
+    assert enough.exit_code == 1 and "already did 2 round(s)" in enough.output
+    assert len(left) == 1  # neither ran a model
+
+    longer = _resume(root, run_id, "--n-rounds", "3")
+
+    assert longer.exit_code == 0, longer.output
+    assert "rounds 1-2 done, continuing with round 3 of 3" in longer.output
+    assert left == []
+    _same_results(_run_dir(whole), _run_dir(root))
+    assert _record(root)["run"]["n_rounds"] == 3 and _status(root) == "finished"
+
+
+def test_a_run_that_ended_without_improvement_can_go_on(tmp_path, monkeypatch):
+    root = _generator_project(tmp_path)
+    _script(monkeypatch, "CCCC", "CC", "C", "CCCCC")
+    limits = ["--n-rounds", "5", "--max-stale-rounds", "1"]
+    assert "1 round(s) in a row brought" in _run(root, *ONE_CALL, *limits).output
+
+    hint = _resume(root).output
+    rounds_only = _resume(root, "--n-rounds", "9")
+    too_few = _resume(root, "--max-stale-rounds", "1")
+    wrong = _resume(root, "--max-stale-rounds", "-1")
+
+    assert "--max-stale-rounds 4`" in hint and "--n-rounds" not in hint
+    for refused in (rounds_only, too_few):
+        assert refused.exit_code == 1
+        assert "already had 1 round(s) in a row without" in refused.output
+    assert "max-stale-rounds must be at least 0" in wrong.output
+    assert _record(root)["run"]["max_stale_rounds"] == 1  # nothing was changed
+
+    result = _resume(root, "--max-stale-rounds", "2")
+
+    assert result.exit_code == 0, result.output
+    assert "2 round(s) in a row brought no improvement" in result.output
+    assert not (_run_dir(root) / "round4.csv").exists()
+
+
+def test_a_run_that_met_its_cutoff_does_not_go_on(tmp_path, monkeypatch):
+    root = _generator_project(tmp_path, [[*MW_HIGHER[:3], "50", *MW_HIGHER[4:]]])
+    _script(monkeypatch, HEAVIER[0])
+    assert "meets the cutoff" in _three_rounds(root).output
+
+    assert "To go on" not in _resume(root).output
+    result = _resume(root, "--n-rounds", "9")
+
+    assert result.exit_code == 1
+    assert "a compound met the cutoff or nothing was left" in result.output
+
+
+def test_a_wrong_id_lists_the_runs_there_are(tmp_path, monkeypatch):
+    root = _generator_project(tmp_path)
+    assert "there are none in" in _resume(root, "abc").output
+    _script(monkeypatch, *HEAVIER, HEAVIER[0], KeyboardInterrupt())
+    _three_rounds(root)
+    _three_rounds(root)
+    second, first = runs.list_runs(root / "runs")[::-1]
+    record = json.loads((second / "inputs.json").read_text())
+    record["run"]["status"] = "running"  # as a killed run is left
+    (second / "inputs.json").write_text(json.dumps(record))
+
+    result = _resume(root, "abc")
+
+    assert result.exit_code == 1
+    assert result.output.splitlines()[1:] == [
+        f"  {second.name[-6:]}  stopped, 1 of 3 rounds, best 58.12",
+        f"  {first.name[-6:]}  finished, 3 of 3 rounds, best 86.18",
+    ]
 
 
 @pytest.mark.parametrize("finished", [False, True])

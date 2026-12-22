@@ -187,5 +187,11 @@ inputs and options it started with, including its profile:
 - The round it was in is run again whole. Its old job folders move to
   `jobs/stopped/attempt<n>/`, and `jobs.json` keeps every attempt's jobs.
 - Jobs an earlier attempt left on the cluster are cancelled first.
+- A finished run goes on with a higher limit: `--n-rounds` (the rounds in all, those
+  done included) if it did all its rounds, `--max-stale-rounds` if it stopped for lack
+  of improvement. The result is that of a run started with those numbers. No other
+  option can change, since the rounds already done depend on them; a run that met its
+  cutoff has nothing to go on for.
+- An id that is not there lists the project's runs: their state, rounds and best score.
 - `run.lock` in the run folder says who runs it. `resume` refuses a run that is
   still going and says how to stop it.

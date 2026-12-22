@@ -97,7 +97,7 @@ def test_a_run_is_found_by_its_id(tmp_path):
 
     assert runs.find_run(tmp_path, "a3f9c2").name == "2026-11-01_10-00-00_a3f9c2"
     assert runs.find_run(tmp_path, "7c01de").name == "2026-11-02_09-00-00_7c01de"
-    with pytest.raises(ValueError, match="no run there has that id"):
+    with pytest.raises(ValueError, match="ffffff is not a run"):
         runs.find_run(tmp_path, "ffffff")
     (tmp_path / "2026-11-03_09-00-00_7c01de" / runs.RECORD_FILE).write_text("{}")
     with pytest.raises(ValueError, match="the id of several runs"):

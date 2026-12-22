@@ -24,14 +24,15 @@ def _stop_on_sigterm(signum, frame):
     raise KeyboardInterrupt
 
 
-def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
+def execute(inputs, record: dict, run_dir, input_dir=None, opening=None) -> None:
     """
     Run, or continue, the run in `run_dir`, then report and exit as `run` does.
 
     Every round's table is saved as soon as it is made, and rounds already saved
     are read back instead of run again (see `search`'s `checkpoint`).
     `input_dir` is given for a new run: the folder is made, with a copy of the
-    inputs, once the cluster (if any) has been checked.
+    inputs, once the cluster (if any) has been checked. `opening` is what to say
+    once the run is sure to start.
     """
     import contextlib
     import time
@@ -71,6 +72,8 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
         click.secho("\nInterrupted before the first round.", fg="yellow")
         sys.exit(0)
 
+    if opening:
+        click.echo(opening)
     click.echo(f"Results, saved after every round: {run_dir}")
     runs.set_status(run_dir, record, "running")
     seeds = options["seeds"]

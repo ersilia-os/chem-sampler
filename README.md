@@ -57,7 +57,8 @@ to itself.
 Rounds are saved as they finish, with a copy of the inputs. A run stopped in any
 way (Ctrl-C, a failed model, a closed terminal, a cancelled job) continues with
 `chemsampler resume`: the latest run, or `resume a3f9c2` (its id) for another. Its finished
-rounds are read back, not run again, and the round it was in is run again whole.
+rounds are read back, not run again, and the round it was in is run again whole. A
+finished run goes on with `resume --n-rounds 15` (the rounds in all).
 
 **Where images live.** A run on a cluster reads them from its profile's `sif`
 folder, which every project and every user of that folder shares; a `--local` run
@@ -196,7 +197,7 @@ long runs inside `tmux`. Every key, and what a run leaves in its folder, are in
 | `chemsampler config` | Show, create or check the settings for running models, on this machine or on a cluster (HPC): `--check` checks a cluster over ssh (`--job`: with a short job too; `--local`: this machine instead), `--new` writes a first one to edit. |
 | `chemsampler fetch` | Download the models an analysis needs, to the cluster (HPC) or to this machine (`--local`). Never edits `input/*.csv`. |
 | `chemsampler run` | Search for better compounds than the seeds, round by round, with the project's samplers and annotators. |
-| `chemsampler resume` | Continue a stopped run from the rounds it finished. |
+| `chemsampler resume` | Continue a stopped run, or give a finished one more rounds; the rounds already done are kept. |
 | `chemsampler annotate` | Score a single molecule against a set of annotators (or one model), no generation; models run on this machine. |
 | `chemsampler catalog` | List the fetched images (on the cluster, or `--local`), marking those the project uses and naming those it lacks; `--hub` lists what the Hub offers, `--update` refreshes the bundled catalog. |
 | `chemsampler remove` | Delete fetched images (on the cluster, or `--local`): `remove ID[@v1] ...`, or `--unused` for all the project does not name at its version. Asks first; never edits `input/*.csv`. |
@@ -210,6 +211,7 @@ chemsampler run --seed-smiles "CCO"              # one seed instead of input/see
 chemsampler run --hpc othercluster              # another profile of config.json
 chemsampler run --local                          # every model on this machine (slow)
 chemsampler resume                               # continue the latest run where it stopped
+chemsampler resume a3f9c2 --n-rounds 15          # let a finished run go on, up to 15 rounds in all
 chemsampler annotate --smiles "CCO"
 chemsampler annotate --source rdkit --model mw --smiles "CCO"   # one model, no project needed
 chemsampler annotate --source ersilia --model eos9ei3@v1 --smiles "CCO"
