@@ -16,15 +16,18 @@ the cluster's disk, and the cluster never needs chemsampler installed.
 
 A job is always one seed and one model.
 
-1. Every seed still in the search goes to every sampler: seeds x samplers jobs, all
-   at once, each on that seed's current best molecule.
-2. When all of them are done, each seed's candidates are put together (as a local run
-   does).
-3. Each seed's candidates go to every Hub annotator: seeds x annotators jobs. The
-   RDKit ones (`mw`, `qed`, `tanimoto`) are computed by chemsampler itself, here, in
-   seconds.
-4. When all of them are done, the round is ranked, and each seed's best molecule
-   starts its next round.
+1. **Sampling:** one job per seed-sampler pair, all sent at once. In round 1, every
+   input with every sampler; later, the round's new seeds with every sampler, plus the
+   earlier pairs worth repeating.
+2. **Scoring:** when all of them are done, the molecules no earlier round has scored go
+   to every Hub annotator, one job per seed and annotator; one that two seeds share is
+   scored once. The RDKit ones (`mw`, `qed`, `tanimoto`) are computed by chemsampler
+   itself, here, in seconds.
+3. **Choosing:** when all of them are done, the best molecules of the whole run become
+   the next round's new seeds, and the best pairs are picked to run again.
+
+The README's [What a run does](../README.md#what-a-run-does) has the rules and the
+options that set how many.
 
 The seeds themselves are scored first, as round 0. The terminal shows one line
 whenever the jobs of a step change state:
@@ -42,10 +45,10 @@ are slow; fast models can finish sooner locally.
 Everything that depends on the machine lives in one file, `config.json`, in
 chemsampler's folder (`$CHEMSAMPLER_HOME`, or `~/.chemsampler`). It is yours,
 not part of a project or of chemsampler, since it names hosts and nodes.
-`chemsampler config --example` prints one to start from:
+`chemsampler config --new` writes one to start from, and never over one that is there:
 
 ```bash
-chemsampler config --example > ~/.chemsampler/config.json   # then edit it
+chemsampler config --new                                    # write an example, then edit it
 chemsampler config                                          # show what it says
 chemsampler config --check                                  # check the default cluster over ssh
 chemsampler config --check --job                            # and with one short job on a node

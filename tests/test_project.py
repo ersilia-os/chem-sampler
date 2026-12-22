@@ -324,7 +324,7 @@ def test_init_says_to_set_up_a_cluster_when_there_is_none(here, store_root):
     result = init("-p", "run")
 
     assert "Before fetch: no cluster profile" in result.output
-    assert "chemsampler config --example" in result.output
+    assert "chemsampler config --new" in result.output
 
 
 def test_init_says_nothing_more_with_a_cluster_profile(here, store_root):

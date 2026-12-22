@@ -89,7 +89,7 @@ def init_cmd(name: str | None, path: str | None, source: str | None) -> None:
         if "no cluster profile" in str(e):
             advice = (
                 f"{str(e).split(':')[0]}. Write one (`chemsampler config "
-                "--example`, then `chemsampler config --check`), or add --local "
+                "--new`, then `chemsampler config --check`), or add --local "
                 "to fetch and run."
             )
         else:

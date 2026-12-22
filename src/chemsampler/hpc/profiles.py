@@ -3,7 +3,7 @@
 They live under `clusters` in `config.json`, in chemsampler's folder
 (`$CHEMSAMPLER_HOME`, or `~/.chemsampler`): a file of the user, never of a
 project or of chemsampler itself, since it names hosts and nodes. `EXAMPLE` is
-one (`chemsampler config --example` prints it).
+one (`chemsampler config --new` writes it).
 
 `default` names the profile used when a command gets neither `--hpc NAME` nor
 `--local`; a file with a single profile needs none. chemsampler runs here and
@@ -22,7 +22,7 @@ from ..utils.jsonfile import is_list_of, is_object, is_text
 #: The top-level key of `config.json` that names the profile used by default.
 DEFAULT_KEY = "default"
 
-#: A `config.json` to copy and edit (`chemsampler config --example`).
+#: A `config.json` to edit (`chemsampler config --new` writes it).
 EXAMPLE = {
     "default": "mycluster",
     "clusters": {
@@ -101,7 +101,7 @@ def _read_profiles() -> tuple[Path, dict, str | None]:
         where = path if data is not None else f"no {path}"
         raise ValueError(
             f'no cluster profile ({where}): add one under "clusters" '
-            "(`chemsampler config --example` prints an example; see docs/config.md), "
+            "(`chemsampler config --new` writes an example; see docs/config.md), "
             "or pass --local to run on this machine (slow)"
         )
     default = data.get(DEFAULT_KEY)

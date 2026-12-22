@@ -247,7 +247,7 @@ When unsure whether something is the user's call, treat it as theirs and ask.
      (in chemsampler's folder) names as `default`; `--hpc NAME` picks another; `--local`
      runs them on this machine, which is slow and only for small tests (see
      `docs/config.md`). Without a cluster profile the run stops: write one from
-     `chemsampler config --example`, or pass `--local`. chemsampler stays on this
+     `chemsampler config --new`, or pass `--local`. chemsampler stays on this
      machine and reaches the cluster over ssh; keep the terminal open (or use
      `tmux`) until the run ends.
 

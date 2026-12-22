@@ -25,7 +25,11 @@ def test_it_shows_the_folder_the_profiles_and_the_local_images(store_root, tmp_p
         {
             "default": "lab",
             "lab": {"ssh": "login", "account": "me", "nodes": ["n1", "n2"]},
-            "cloud": {"sif": "/data/sif", "work": "/data/work"},
+            "cloud": {
+                "sif": "/data/sif",
+                "work": "/data/work",
+                "models": {"eos8nyg": {"mem": "16G", "cpus": 8}},
+            },
         },
         sif=str(local),
     )
@@ -39,7 +43,9 @@ def test_it_shows_the_folder_the_profiles_and_the_local_images(store_root, tmp_p
     assert "    lab (default)" in result.output
     assert "ssh login, account me, partition -, qos -" in result.output
     assert "nodes n1, n2; each job: 1 CPU(s)" in result.output
+    assert "      eos8nyg: mem 16G, cpus 8" in result.output
     assert "      sif  /data/sif" in result.output
+    assert "To use another folder" not in result.output  # only without settings
     assert f"local images: 1, 0.0 GB in {local}: eos9p57 v1" in result.output
 
 
@@ -47,7 +53,7 @@ def test_without_a_file_it_says_how_to_write_one(store_root):
     result = _config()
 
     assert result.exit_code == 0, result.output
-    assert "config.json   none: write one (`chemsampler config --example`" in (
+    assert "config.json   none: write one (`chemsampler config --new`" in (
         result.output
     )
     assert "export CHEMSAMPLER_HOME=/path/to/.chemsampler" in result.output
@@ -94,6 +100,42 @@ def test_the_example_is_a_valid_config(store_root):
     shown = _config()
     assert "    mycluster (default)" in shown.output
     assert "malformed" not in shown.output
+
+
+def test_new_writes_the_example_and_never_over_a_file(store_root):
+    first = _config("--new")
+
+    assert first.exit_code == 0, first.output
+    path = store_root / "config.json"  # the folder did not exist
+    assert f"written to {path}" in first.output
+    assert path.read_text() == _config("--example").output
+    assert "    mycluster (default)" in _config().output
+
+    path.write_text('{"clusters": {}}')
+    again = _config("--new")
+
+    assert again.exit_code == 1 and "already exists" in again.stderr
+    assert path.read_text() == '{"clusters": {}}'
+
+
+def test_new_leaves_an_old_hpc_json_to_be_renamed(store_root):
+    store_root.mkdir()
+    (store_root / "hpc.json").write_text("{}")
+
+    result = _config("--new")
+
+    assert result.exit_code == 1 and "rename it config.json" in result.stderr
+    assert [p.name for p in store_root.iterdir()] == ["hpc.json"]
+
+
+@pytest.mark.parametrize(
+    "args", [("--check",), ("--example",), ("--local",), ("--hpc", "lab")]
+)
+def test_new_goes_alone(store_root, args):
+    result = _config("--new", *args)
+
+    assert result.exit_code == 1
+    assert not store_root.exists()
 
 
 def _fake_cluster(tmp_path, missing=()):

@@ -6,6 +6,7 @@ where local images go), the images of the models that run here (`sif/`, unless
 (`fetch/`). Projects never hold machine paths: they read this folder.
 """
 
+import json
 import os
 from pathlib import Path
 
@@ -68,6 +69,30 @@ def read_config() -> dict | None:
     if sif is not None and not (is_text(sif) and os.path.isabs(sif)):
         raise ValueError(f"{path}: 'sif' must be an absolute path on this machine")
     return data
+
+
+def new_config(settings: dict) -> Path:
+    """
+    Write `settings` as a new `config.json`, making chemsampler's folder if needed.
+
+    Raises
+    ------
+    FileExistsError
+        If there is a `config.json`, or an old `hpc.json`; neither is changed.
+    OSError
+        If it cannot be written.
+    """
+    path = config_path()
+    old = home() / OLD_FILE
+    if old.is_file():
+        raise FileExistsError(f"{old} is there: rename it {CONFIG_FILE} instead")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(path, "x") as file:  # never over one that is there
+            file.write(json.dumps(settings, indent=2) + "\n")
+    except FileExistsError:
+        raise FileExistsError(f"{path} already exists; edit it") from None
+    return path
 
 
 def local_sif() -> Path:

@@ -15,6 +15,12 @@ _PLACEHOLDER = "/path/to/.chemsampler"
     "config", short_help="Show this machine's settings (config.json); check a cluster."
 )
 @click.option(
+    "--new",
+    is_flag=True,
+    help="Write an example config.json in chemsampler's folder, to edit; never over "
+    "one that is there.",
+)
+@click.option(
     "--check",
     is_flag=True,
     help="Check a cluster profile over ssh (Slurm, account, nodes, folders) and "
@@ -36,15 +42,16 @@ _PLACEHOLDER = "/path/to/.chemsampler"
     is_flag=True,
     help="With --check: check this machine for --local runs instead of a cluster.",
 )
-@click.option(
-    "--example", is_flag=True, help="Print an example config.json to copy and edit."
-)
+@click.option("--example", is_flag=True, help="Print that example without writing it.")
 def config_cmd(
-    check: bool, job: bool, hpc: str | None, local: bool, example: bool
+    new: bool, check: bool, job: bool, hpc: str | None, local: bool, example: bool
 ) -> None:
-    """Show chemsampler's folder and its config.json (cluster profiles, local images), check a cluster profile (or this machine, with --local) with --check, or print an example with --example."""
+    """Show chemsampler's folder and its config.json (cluster profiles, local images), write a first one with --new, or check a cluster profile (or this machine, with --local) with --check."""
     from ...hpc.profiles import EXAMPLE
 
+    if sum((new, check, example)) > 1:
+        click.secho("give only one of --new, --check and --example", fg="red", err=True)
+        sys.exit(1)
     if example:
         click.echo(json.dumps(EXAMPLE, indent=2))
         return
@@ -54,12 +61,35 @@ def config_cmd(
     if job and (local or not check):
         click.secho("--job goes with --check, on a cluster", fg="red", err=True)
         sys.exit(1)
+    if new and (hpc is not None or local):
+        click.secho("--hpc and --local go with --check", fg="red", err=True)
+        sys.exit(1)
+    if new:
+        sys.exit(_new(EXAMPLE))
     if check:
         sys.exit(_check_here() if local else _check(hpc, job))
     if hpc is not None or local:
         click.secho("--hpc and --local go with --check", fg="red", err=True)
         sys.exit(1)
     _show()
+
+
+def _new(example: dict) -> int:
+    """Write the example `config.json` and say what to do with it. 0 if written."""
+    from ... import store
+
+    try:
+        path = store.new_config(example)
+    except OSError as e:
+        click.secho(str(e), fg="red", err=True)
+        return 1
+    click.secho(f"Example settings written to {path}", fg="green")
+    click.echo(
+        "Next: put your cluster's values in it (docs/config.md says what each key "
+        "is; only `sif` and `work` are needed, delete what you do not use), then run "
+        "`chemsampler config --check`."
+    )
+    return 0
 
 
 def _show() -> None:
@@ -77,21 +107,21 @@ def _show() -> None:
     click.echo(f"chemsampler's folder: {root}   ({source})")
     if not root.is_dir():
         click.echo(
-            "  not created yet: write config.json there "
-            "(`chemsampler config --example`), or `chemsampler fetch --local`"
+            "  not created yet: `chemsampler config --new` or "
+            "`chemsampler fetch --local` makes it"
         )
     try:
         data = store.read_config()
     except ValueError as e:
         click.secho(f"  {store.CONFIG_FILE}   malformed: {e}", fg="yellow")
-        data = None
+        data = {}
         clusters = False
     else:
         clusters = bool(data and data.get("clusters"))
         if data is None:
             click.echo(
                 f"  {store.CONFIG_FILE}   none: write one "
-                "(`chemsampler config --example`, docs/config.md) or pass --local"
+                "(`chemsampler config --new`, docs/config.md) or pass --local"
             )
         elif not clusters:
             click.echo(f"  {store.CONFIG_FILE}   no cluster profile: runs need --local")
@@ -112,6 +142,9 @@ def _show() -> None:
                     f"      nodes {', '.join(p.nodes) or '-'}; each job: {p.cpus} "
                     f"CPU(s), mem {p.mem or '-'}, time {p.time or '-'}"
                 )
+                for model, own in p.models.items():
+                    asked = ", ".join(f"{key} {value}" for key, value in own.items())
+                    click.echo(f"      {model}: {asked or '-'}")
                 click.echo(f"      sif  {p.sif or '-'}")
                 click.echo(f"      work {p.work or '-'}")
         except ValueError as e:
@@ -143,15 +176,14 @@ def _show() -> None:
     if (root / "fetch").is_dir():
         click.echo("  fetch/     the job folders of `chemsampler fetch` on a cluster")
 
+    if data is not None:  # someone with settings has chosen the folder
+        return
     click.echo()
     export = f"export {variable}={_PLACEHOLDER}"
     keep = f"echo '{export}' >> ~/.bashrc"
     click.echo("To use another folder:")
     click.echo(f"  {export:<{len(keep)}}   # this terminal")
     click.echo(f"  {keep}   # every new terminal")
-    click.echo(
-        f"Move the folder there first to keep its images and {store.CONFIG_FILE}."
-    )
 
 
 def _check(hpc: str | None, job: bool = False) -> int:
