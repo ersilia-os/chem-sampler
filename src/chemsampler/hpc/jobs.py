@@ -121,7 +121,7 @@ def write_script_job(job: Job, body: str, there: str) -> None:
     script = (
         f"#!/bin/bash\n# Written by chemsampler: {job.model_id}.\n"
         "set -uo pipefail\n"
-        f"cd {shlex.quote(there)}\n"
+        f"cd {shlex.quote(there)} || exit 1\n"
         "rm -f output.csv output.partial.csv\n"
     )
     _finish_script(job, script + body)

@@ -2,6 +2,7 @@ import json
 import os
 import shlex
 import sys
+from pathlib import Path
 
 import click
 
@@ -20,6 +21,12 @@ _PLACEHOLDER = "/path/to/.chemsampler"
     "list run folders left in its work folder; no jobs.",
 )
 @click.option(
+    "--job",
+    is_flag=True,
+    help="With --check: also send one short job, to check that a node sees the "
+    "profile's folders and runs an image.",
+)
+@click.option(
     "--hpc",
     metavar="NAME",
     help="The profile --check checks (default: config.json's `default`).",
@@ -32,7 +39,9 @@ _PLACEHOLDER = "/path/to/.chemsampler"
 @click.option(
     "--example", is_flag=True, help="Print an example config.json to copy and edit."
 )
-def config_cmd(check: bool, hpc: str | None, local: bool, example: bool) -> None:
+def config_cmd(
+    check: bool, job: bool, hpc: str | None, local: bool, example: bool
+) -> None:
     """Show chemsampler's folder and its config.json (cluster profiles, local images), check a cluster profile (or this machine, with --local) with --check, or print an example with --example."""
     from ...hpc.profiles import EXAMPLE
 
@@ -42,8 +51,11 @@ def config_cmd(check: bool, hpc: str | None, local: bool, example: bool) -> None
     if hpc is not None and local:
         click.secho("give --hpc NAME or --local, not both", fg="red", err=True)
         sys.exit(1)
+    if job and (local or not check):
+        click.secho("--job goes with --check, on a cluster", fg="red", err=True)
+        sys.exit(1)
     if check:
-        sys.exit(_check_here() if local else _check(hpc))
+        sys.exit(_check_here() if local else _check(hpc, job))
     if hpc is not None or local:
         click.secho("--hpc and --local go with --check", fg="red", err=True)
         sys.exit(1)
@@ -142,8 +154,11 @@ def _show() -> None:
     )
 
 
-def _check(hpc: str | None) -> int:
-    """Check one cluster profile; print what was found. 0 if it is ready, else 1."""
+def _check(hpc: str | None, job: bool = False) -> int:
+    """
+    Check one cluster profile, with a job too if `job`; print what was found.
+    0 if it is ready, else 1.
+    """
     from ...hpc.profiles import load_profile
     from ...hpc.slurm import Cluster, ClusterImages
     from ..options import resolve_mode
@@ -185,8 +200,78 @@ def _check(hpc: str | None) -> int:
         f"  {len(images)} image(s) in {profile.sif}; jobs' files in {profile.work}"
     )
     _leftovers(cluster, profile.work)
+    if job:
+        try:
+            problems = _check_job(cluster, profile)
+        except KeyboardInterrupt:
+            click.secho("\nInterrupted: the job check did not finish.", fg="yellow")
+            return 1
+        if problems:
+            click.secho(f"Profile {name!r} is not ready:", fg="red")
+            for problem in problems:
+                click.echo(f"  - {problem}")
+            return 1
     click.secho(f"Profile {name!r} is ready.", fg="green")
     return 0
+
+
+#: What the job of `--job` runs on a node: a table of `problem` rows, and the
+#: `image` it tried. It starts the smallest image as a model's job would and has
+#: it write in the job's folder.
+_JOB = """\
+sif={sif}
+out=output.partial.csv
+echo what,detail > "$out"
+note() {{ printf '%s,"%s"\\n' "$1" "$(printf %s "$2" | tr '\\n"' '  ')" >> "$out"; }}
+[ -d "$sif" ] || note problem "no folder $sif on the node"
+image=$(ls -rS "$sif"/*.sif 2>/dev/null | head -n 1)
+if ! command -v singularity >/dev/null; then
+  note problem "command not found on the node: singularity"
+elif [ -n "$image" ]; then
+  if said=$(singularity exec --cleanenv --bind "$PWD" "$image" \\
+      bash -c 'echo ok > "$1/written"' _ "$PWD" 2>&1) && [ -s written ]; then
+    note image "$(basename "$image")"
+  else
+    note problem "singularity could not run $image: $(printf %s "$said" | tail -c 300)"
+  fi
+fi
+"""
+
+
+def _check_job(cluster, profile) -> list[str]:
+    """
+    Send one short job, as a run sends its own, and wait for it: the problems a
+    node has with the profile's folders and singularity (none: it is fine).
+    """
+    import secrets
+    import shutil
+    import tempfile
+
+    from ...hpc.executor import SlurmExecutor
+
+    here = tempfile.mkdtemp(prefix="chemsampler-check-")
+    there = f"{profile.work}/.check/{secrets.token_hex(3)}"
+    executor = SlurmExecutor(profile, here, there=there, cluster=cluster)
+    try:
+        with executor, executor.stage("check"):
+            found = executor.run_script(
+                "check", _JOB.format(sif=shlex.quote(profile.sif))
+            )
+    except RuntimeError as e:  # its log is in `here`, which stays
+        return [
+            f"the job failed: {e}",
+            f"if it left no log, the node may not see {profile.work}",
+        ]
+    finally:
+        executor.clean_up()
+    [record] = json.loads((Path(here) / "jobs.json").read_text())["jobs"]
+    shutil.rmtree(here, ignore_errors=True)
+    problems = list(found.detail[found.what == "problem"])
+    if not problems:
+        ran = "".join(f" and runs {i}" for i in found.detail[found.what == "image"])
+        ran = ran or "; no image there to try (`chemsampler fetch`)"
+        click.echo(f"  Node {record['node'] or '?'} sees sif and work{ran}.")
+    return [f"on node {record['node'] or '?'}: {p}" for p in problems]
 
 
 #: Lines `_leftovers` prints at most.
@@ -195,13 +280,14 @@ _SHOWN = 10
 
 def _leftovers(cluster, work: str) -> None:
     """
-    List the folders left in `work`: runs' (`<project>/<run>`) and fetches'
-    (`.fetch/<stamp>`), with their date and size. Finished runs and fetches
-    delete their own, so these are stopped or failed ones, or ones still going.
+    List the folders left in `work`: runs' (`<project>/<run>`), fetches'
+    (`.fetch/<stamp>`) and checks' (`.check/<id>`), with their date and size.
+    Each deletes its own when it finishes, so these are stopped or failed ones,
+    or ones still going.
     """
     script = (
         f"cd {shlex.quote(work)} 2>/dev/null || exit 0\n"
-        "for d in */*/ .fetch/*/; do\n"
+        "for d in */*/ .fetch/*/ .check/*/; do\n"
         '  [ -d "$d" ] || continue\n'
         '  printf "%s\\t%s\\t%s\\n" "$(date -r "$d" +%F)" '
         '"$(du -sk "$d" | cut -f1)" "${d%/}"\n'

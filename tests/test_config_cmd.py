@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -159,6 +160,80 @@ def test_check_lists_each_problem(store_root, tmp_path, monkeypatch):
     assert "no 'work'" in result.output
     assert "command not found on the cluster: singularity" in result.output
     assert f"no folder {tmp_path / 'nowhere'} on the cluster" in result.output
+
+
+#: A fake Slurm that runs a job at once, and a singularity that runs its command
+#: here: `singularity exec --cleanenv --bind FOLDER IMAGE command...`.
+_RUNS_JOBS = {
+    "sbatch": """\
+job=${@: -1}; dir=$(dirname "$job"); echo "$@" >> "$FAKE/sent"
+bash "$job" > "$dir/slurm.out" 2> "$dir/slurm.err"
+[ $? = 0 ] && echo COMPLETED > "$FAKE/state" || echo FAILED > "$FAKE/state"
+echo 7""",
+    "squeue": "true",
+    "sacct": 'echo "7|$(cat "$FAKE/state")|node-a|2|0:0|||"',
+    "singularity": 'shift 5; "$@"',
+}
+
+
+@pytest.fixture
+def job_cluster(store_root, tmp_path, monkeypatch):
+    """A profile whose fake cluster runs jobs; its folder of fake commands."""
+    sif = tmp_path / "cluster" / "sif"
+    make_image(sif, "eos9p57")
+    work = tmp_path / "cluster" / "work"
+    write_profiles(store_root, {"lab": {"sif": str(sif), "work": str(work)}})
+    bin_ = Path(_fake_cluster(tmp_path))
+    for name, body in _RUNS_JOBS.items():
+        (bin_ / name).write_text(f"#!/bin/bash\n{body}\n")
+    monkeypatch.setenv("FAKE", str(tmp_path))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))  # a failed job's logs stay
+    monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
+    return bin_
+
+
+def test_check_job_runs_an_image_on_a_node_and_leaves_nothing(job_cluster, tmp_path):
+    result = _config("--check", "--job")
+
+    assert result.exit_code == 0, result.output
+    assert "Node node-a sees sif and work and runs eos9p57_v1.sif." in result.output
+    assert "Profile 'lab' is ready." in result.output
+    assert len((tmp_path / "sent").read_text().splitlines()) == 1
+    assert not list((tmp_path / "cluster" / "work" / ".check").iterdir())
+
+
+def test_check_job_says_what_the_node_could_not_do(job_cluster, tmp_path):
+    (job_cluster / "singularity").write_text(
+        "#!/bin/bash\necho 'FATAL: no \"setuid\", sorry' >&2\nexit 255\n"
+    )
+
+    result = _config("--check", "--job")
+
+    assert result.exit_code == 1
+    assert "Profile 'lab' is not ready:" in result.output
+    assert "on node node-a: singularity could not run" in result.output
+    assert "FATAL: no  setuid , sorry" in result.output
+    assert "is ready." not in result.output
+
+
+def test_check_job_that_fails_shows_its_log(job_cluster):
+    body = (job_cluster / "sbatch").read_text()
+    (job_cluster / "sbatch").write_text(
+        body.replace('bash "$job"', "(echo boom >&2; exit 1)")
+    )
+
+    result = _config("--check", "--job")
+
+    assert result.exit_code == 1
+    assert "the job failed: check: Slurm job 7 ended FAILED on node-a" in result.output
+    assert "boom" in result.output
+
+
+def test_job_goes_with_check_on_a_cluster(store_root):
+    for args in (["--job"], ["--check", "--job", "--local"]):
+        result = _config(*args)
+        assert result.exit_code == 1
+        assert "--job goes with --check" in result.output
 
 
 def test_check_without_a_profile_says_so(store_root):

@@ -45,6 +45,7 @@ not part of a project or of chemsampler, since it names hosts and nodes.
 chemsampler config --example > ~/.chemsampler/config.json   # then edit it
 chemsampler config                                          # show what it says
 chemsampler config --check                                  # check the default cluster over ssh
+chemsampler config --check --job                            # and with one short job on a node
 chemsampler config --check --local                          # or this machine, for --local runs
 ```
 
@@ -96,9 +97,16 @@ over ssh, without sending a job, makes `work` if it is missing, and counts the
 images in `sif`. It also lists the folders left in `work` (`<project>/<run>`
 and `.fetch/<stamp>`), with their date and size: finished runs and fetches
 delete their own, so these are runs that stopped or failed, or are still going.
-Finish one with `chemsampler resume <id>`, or delete it by hand. `chemsampler config --check --local` checks this machine
-instead: `singularity` (Apptainer provides it), `curl` and `sha256sum`, and the
-local `sif` folder (made if missing).
+Finish one with `chemsampler resume <id>`, or delete it by hand.
+
+Those checks run where `ssh` lands, usually a login node. `--check --job` also
+sends one short job, as a run would (same account, partition, node choice), and
+waits for it: it checks that a node sees `sif` and `work`, and that `singularity`
+starts an image there (the smallest in `sif`). It checks the one node it ran on.
+
+`chemsampler config --check --local` checks this machine instead: `singularity`
+(Apptainer provides it), `curl` and `sha256sum`, and the local `sif` folder
+(made if missing).
 
 ## Before the first job
 
