@@ -300,6 +300,40 @@ def test_the_models_of_a_step_wait_on_the_cluster_together(project, cluster):
     assert result.exit_code == 0, result.output
 
 
+def test_annotate_scores_the_seeds_on_the_cluster_and_leaves_nothing(
+    project, cluster, monkeypatch, tmp_path
+):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    (project / "input" / "seeds.csv").write_text("smiles\nCCO\nCCCO\n")
+    command = ["annotate", "-p", str(project), "--hpc", "test"]
+
+    result = CliRunner().invoke(cli, command)
+
+    assert result.exit_code == 0, result.output
+    assert "eos4zfy" in result.output and "CCCO" in result.output
+    [argv] = cluster.argvs  # both seeds in one job; qed is computed here
+    assert "--partition=fake" in argv and "--exclude=node-x,node-y" in argv
+    assert not list((tmp_path / "tmp").iterdir())
+    assert not [p for p in (tmp_path / "cluster").rglob("*") if p.is_file()]
+
+
+def test_annotate_keeps_the_files_of_a_failed_job(
+    project, cluster, store_root, monkeypatch, tmp_path
+):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    _run_sh(store_root, "eos4zfy").write_text(BOOM)
+    command = ["annotate", "-p", str(project), "--hpc", "test", "--smiles", "CCO"]
+
+    result = CliRunner().invoke(cli, command)
+
+    assert result.exit_code == 1
+    assert "eos4zfy: Slurm job" in result.output and "boom" in result.output
+    [folder] = (tmp_path / "tmp").iterdir()
+    assert list(folder.rglob("slurm.err"))
+
+
 BOOM = '{ echo "boom: out of memory" >&2; exit 1; }\n'
 
 

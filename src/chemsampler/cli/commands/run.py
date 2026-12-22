@@ -7,7 +7,13 @@ import click
 
 from ...settings import Settings
 from ..create_cli import chemsampler_cli
-from ..options import LOCAL_WARNING, mode_options, project_option, resolve_mode
+from ..options import (
+    LOCAL_WARNING,
+    check_smiles,
+    mode_options,
+    project_option,
+    resolve_mode,
+)
 
 
 def _chemsampler_version() -> str:
@@ -256,16 +262,14 @@ def run_cmd(
         sys.exit(1)
     seeds = inputs.seeds
     if seed_smiles is not None:
-        from rdkit import Chem
-
-        # RDKit would read "CCO CCN" as CCO, the rest being a name
-        spaced = any(c.isspace() for c in seed_smiles.strip())
-        if spaced or Chem.MolFromSmiles(seed_smiles) is None:
-            click.secho(
-                f"--seed-smiles takes one SMILES; RDKit cannot read {seed_smiles!r} "
-                "as one (put several seeds in input/seeds.csv)",
-                fg="red",
+        try:
+            check_smiles(
+                "--seed-smiles",
+                seed_smiles,
+                " (put several seeds in input/seeds.csv)",
             )
+        except ValueError as e:
+            click.secho(str(e), fg="red")
             sys.exit(1)
         if seeds:
             click.secho("--seed-smiles given: ignoring input/seeds.csv", fg="yellow")

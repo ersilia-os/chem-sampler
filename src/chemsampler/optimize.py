@@ -11,6 +11,7 @@ import pandas as pd
 
 from . import execution
 from .models import _rdkit_scores
+from .models._smiles import inchikey
 from .models.annotator import NEEDS_SEED, TanimotoAnnotator
 from .models.spec import (
     AnnotatorDirection,
@@ -47,32 +48,34 @@ def name_seeds(seeds) -> dict[str, str]:
     return {f"s{k}": smiles for k, smiles in enumerate(seeds)}
 
 
-def annotate(smiles: str, annotators: list[AnnotatorSpec], seeds=None) -> pd.DataFrame:
+def annotate(smiles, annotators: list[AnnotatorSpec], seeds=None) -> pd.DataFrame:
     """
-    Score one molecule against a set of annotators.
+    Score molecules against a set of annotators.
 
     A fast, single-shot counterpart to `search`: no sampling, no rounds.
-    Useful for checking a candidate seed's baseline, or spot-checking any
-    molecule, before committing to samplers and a full run.
+    Useful for checking the seeds' baseline, or spot-checking any molecule,
+    before committing to samplers and a full run.
 
     Parameters
     ----------
-    smiles : str
-        SMILES of the molecule to score.
+    smiles : str or list[str]
+        SMILES of the molecules to score.
     annotators : list[AnnotatorSpec]
         At least one, with at most one primary. See `search` for the shared
         invariants (unique, non-reserved `annotator_id` values).
     seeds : str or list[str], optional
-        The seeds a `TanimotoAnnotator` compares `smiles` with.
+        The seeds a `TanimotoAnnotator` compares the molecules with. As in a
+        run, a molecule that is one of them (same InChIKey) is not judged on it:
+        it is 1.0 similar to itself.
 
     Returns
     -------
     pandas.DataFrame
-        Exactly one row: `smiles`, `source` (always "input"), one column per
-        `annotators` entry's `annotator_id` (`NaN` where that annotator can't
-        score `smiles`), `nearest_seed` (only with a `TanimotoAnnotator`),
-        `cutoff_satisfied` (the primary's; empty without a primary or a cutoff)
-        and `guardrails_satisfied`.
+        One row per molecule, in order: `smiles`, `seed` (its id, `s0`, if it is
+        one of `seeds`), one column per `annotators` entry's `annotator_id`
+        (`NaN` where that annotator can't score it), `nearest_seed` (only with a
+        `TanimotoAnnotator`), `cutoff_satisfied` (the primary's; empty without a
+        primary or a cutoff) and `guardrails_satisfied`.
 
     Raises
     ------
@@ -82,22 +85,26 @@ def annotate(smiles: str, annotators: list[AnnotatorSpec], seeds=None) -> pd.Dat
         given.
     """
     validate_annotators(annotators, need_primary=False)
+    molecules = [smiles] if isinstance(smiles, str) else list(smiles)
     seeds = name_seeds([seeds] if isinstance(seeds, str) else seeds or [])
     annotators = against(annotators, seeds)
-    values = {
-        spec.annotator_id: found.get(smiles, float("nan"))
-        for spec, found in zip(
-            annotators,
-            execution.current().map(
-                lambda spec: spec.annotator.score([smiles]), annotators
-            ),
-        )
-    }
-    if tanimotos_of(annotators):
-        values["nearest_seed"] = _nearest_seeds(seeds, [smiles])[smiles][1]
-    row = {"smiles": smiles, "source": "input"}
-    row |= values | _verdicts(values, annotators)
-    return pd.DataFrame([row])
+    scores = execution.current().map(
+        lambda spec: spec.annotator.score(molecules), annotators
+    )
+    ids = {inchikey(s) or s: seed for seed, s in seeds.items()}
+    nearest = _nearest_seeds(seeds, molecules) if tanimotos_of(annotators) else {}
+    rows = []
+    for molecule in molecules:
+        seed = ids.get(inchikey(molecule) or molecule)
+        values = {
+            spec.annotator_id: found.get(molecule, float("nan"))
+            for spec, found in zip(annotators, scores)
+        }
+        if nearest:
+            values["nearest_seed"] = nearest[molecule][1]
+        verdicts = _verdicts(values, annotators, a_seed=seed is not None)
+        rows.append({"smiles": molecule, "seed": seed, **values, **verdicts})
+    return pd.DataFrame(rows)
 
 
 # --- the round tables ---------------------------------------------------------------
@@ -138,7 +145,9 @@ def write_table(path, table: pd.DataFrame) -> None:
     os.replace(f"{path}.partial", path)
 
 
-def _verdicts(values: dict, annotators: list[AnnotatorSpec]) -> dict:
+def _verdicts(
+    values: dict, annotators: list[AnnotatorSpec], a_seed: bool = False
+) -> dict:
     """Whether a molecule's values meet the cutoffs.
 
     `cutoff_satisfied` is the primary's (NaN without a primary or a cutoff); the
@@ -151,10 +160,7 @@ def _verdicts(values: dict, annotators: list[AnnotatorSpec]) -> dict:
             if primary is not None and has_cutoff(primary)
             else float("nan")
         ),
-        "guardrails_satisfied": all(
-            cutoff_satisfied(values[spec.annotator_id], spec)
-            for spec in guards_of(annotators)
-        ),
+        "guardrails_satisfied": not failing_guards(values, annotators, a_seed),
     }
 
 
@@ -282,6 +288,21 @@ def primary_of(annotators: list[AnnotatorSpec]) -> AnnotatorSpec | None:
 def guards_of(annotators: list[AnnotatorSpec]) -> list[AnnotatorSpec]:
     """The guard-rails: constraints every candidate must satisfy."""
     return [spec for spec in annotators if spec.priority == "guard-rail"]
+
+
+def failing_guards(
+    values: dict, annotators: list[AnnotatorSpec], a_seed: bool = False
+) -> list[str]:
+    """
+    The guard-rails a molecule's values do not satisfy. The similarity to the
+    seeds is none for a seed (`a_seed`): it is 1.0 similar to itself.
+    """
+    return [
+        spec.annotator_id
+        for spec in guards_of(annotators)
+        if not (a_seed and tanimotos_of([spec]))
+        and not cutoff_satisfied(values[spec.annotator_id], spec)
+    ]
 
 
 def validate_annotators(

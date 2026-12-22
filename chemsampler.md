@@ -141,12 +141,13 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    constrains which generators make sense to use next.
 
 6. **Baseline check & generator recommendation.** Before picking
-   generators or running anything substantial, offer to get the seed's
+   generators or running anything substantial, offer to get the seeds'
    current score against each annotator, and do it once the user agrees (it
    is a run against the Hub, so step 10's rule applies):
-   `chemsampler annotate -p <project> --smiles <seed>` (it needs
-   only the annotators, and generates nothing) prints the seed's value for
-   each annotator and whether its cutoffs and guard-rails are met. Compare it
+   `chemsampler annotate -p <project>` (it needs only the annotators and the
+   seeds, and generates nothing) prints a line per seed: its value for each
+   annotator and whether the cutoffs and guard-rails are met. The Hub models
+   run on the cluster, or here with `--local`; `--smiles` scores one molecule. Compare it
    to the primary's cutoff and use the gap to inform a generator
    **recommendation**, which the user is free to override:
    - **The 6 generators of the former default list, in the user's two groups**

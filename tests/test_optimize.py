@@ -60,7 +60,7 @@ def test_annotate_scores_one_smiles_and_reports_the_primary_cutoff():
 
     assert len(result) == 1
     row = result.iloc[0]
-    assert row["source"] == "input"
+    assert row["smiles"] == "CCO" and row["seed"] is None
     assert row["score"] == 1.0
     assert math.isnan(row["missing"])
     assert row["cutoff_satisfied"] == True

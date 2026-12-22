@@ -548,7 +548,7 @@ class SlurmExecutor:
 
 
 def prepare(
-    name: str, inputs, run_dir, project: str, *, say=progress.say
+    name: str, inputs, run_dir, project: str, *, fetch_ids: str = "", say=progress.say
 ) -> SlurmExecutor:
     """
     Load profile `name` and check, before any job is sent, that this run can go
@@ -559,6 +559,8 @@ def prepare(
     The run's jobs go to `<work>/<project>/<run>` on the cluster, `project`
     being the project's name and `<run>` the run folder's (unique: it ends in
     the run's id). The images' records are kept as `executor.images`, by model id.
+    `fetch_ids` are the ids the hint to fetch a missing image names, for models no
+    project lists.
 
     Raises
     ------
@@ -588,7 +590,7 @@ def prepare(
                 images = find_images(
                     inputs.versions,
                     ClusterImages(cluster, profile.sif),
-                    f"chemsampler fetch --hpc {name}",
+                    f"chemsampler fetch --hpc {name} {fetch_ids}".strip(),
                 )
         except (RuntimeError, ValueError) as e:
             problems.append(str(e))

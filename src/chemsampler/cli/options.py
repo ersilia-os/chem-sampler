@@ -26,6 +26,18 @@ def can_ask() -> bool:
     return sys.stdin.isatty()
 
 
+def check_smiles(option: str, smiles: str, hint: str = "") -> None:
+    """Refuse (ValueError) what is not one SMILES RDKit can read."""
+    from rdkit import Chem
+
+    # RDKit would read "CCO CCN" as CCO, the rest being a name
+    spaced = any(c.isspace() for c in smiles.strip())
+    if spaced or not smiles.strip() or Chem.MolFromSmiles(smiles) is None:
+        raise ValueError(
+            f"{option} takes one SMILES; RDKit cannot read {smiles!r} as one{hint}"
+        )
+
+
 def split_ids(ids) -> list[str]:
     """Ids given with spaces, commas or both, each once, in order."""
     pieces = [piece.strip() for arg in ids for piece in arg.split(",")]
@@ -59,12 +71,12 @@ def mode_options(command):
 
 
 @contextlib.contextmanager
-def quiet_logs():
-    """Hide the loaders' progress lines: a listing should print only the listing."""
+def quiet_logs(level: int = logging.WARNING):
+    """Hide the lines logged below `level`: a listing should print only itself."""
     from ..utils.logging import logger
 
     previous = logger.logger.level
-    logger.logger.setLevel(logging.WARNING)
+    logger.logger.setLevel(level)
     try:
         yield
     finally:

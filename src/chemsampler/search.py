@@ -17,6 +17,7 @@ from .models.spec import AnnotatorSpec, has_cutoff
 from .optimize import (
     cell_columns,
     cutoff_satisfied,
+    failing_guards,
     guards_of,
     improved,
     name_seeds,
@@ -675,11 +676,7 @@ class _State:
             )
             return
         logger.info(f"{where}: score {score:.4g}")
-        failing = [
-            spec.annotator_id
-            for spec in _guards_of_inputs(self.annotators)
-            if not cutoff_satisfied(row[spec.annotator_id], spec)
-        ]
+        failing = failing_guards(row, self.annotators, a_seed=True)
         if failing:
             logger.warning(
                 f"{where}: the seed does not satisfy the guard-rail(s) "
@@ -733,16 +730,11 @@ def _score_inputs(
     found = {seed: {smiles: "input"} for seed, smiles in inputs.items()}
     with _hushed(logging.WARNING), execution.stage("Round 0 · annotation"):
         table = round_table(found, inputs, annotators)
-    guards = _guards_of_inputs(annotators)
     table["guardrails_satisfied"] = [
-        all(cutoff_satisfied(row[spec.annotator_id], spec) for spec in guards)
+        not failing_guards(row, annotators, a_seed=True)
         for row in table.to_dict("records")
     ]
     return table
-
-
-def _guards_of_inputs(annotators: list[AnnotatorSpec]) -> list[AnnotatorSpec]:
-    return [spec for spec in guards_of(annotators) if not tanimotos_of([spec])]
 
 
 def _run_round(

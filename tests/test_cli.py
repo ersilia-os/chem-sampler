@@ -153,8 +153,7 @@ def test_a_primary_without_a_cutoff_runs_until_no_improvement(tmp_path):
     assert "cutoff" not in result.output
     assert pd.read_csv(_run_dir(root) / "round1.csv")["cutoff_satisfied"].isna().all()
     scored = _annotate("-p", str(root), "--smiles", "CCO")
-    assert "qed [primary] (optimized, higher)" in scored.output
-    assert "primary: no cutoff (optimized)" in scored.output
+    assert "optimized, higher" in scored.output and "cutoff" not in scored.output
 
 
 def test_run_needs_the_inputs_and_reports_errors_in_red(tmp_path):
@@ -902,87 +901,84 @@ def test_resume_refuses_a_run_made_with_the_removed_options(
     assert "made by an older chemsampler" in result.output
 
 
-def test_annotate_measures_tanimoto_against_the_seed(tmp_path):
-    root = _inputs(
-        tmp_path, [QED, ["rdkit", "tanimoto", "", "0.2", "higher", "guard-rail"]]
-    )
-    _seed(root, "smiles\nCCO\n")
+def _annotate(*args):
+    return CliRunner().invoke(cli, ["annotate", *args])
 
-    result = _annotate("-p", str(root), "--smiles", "CO")
 
+def _lines(result) -> list[list[str]]:
+    """The table printed, cell by cell."""
     assert result.exit_code == 0, result.output
-    assert "tanimoto [guard-rail] (>= 0.2): 0.2857142857142857" in result.output
-    assert "guard-rails all satisfied" in result.output
+    return [re.split(r"  +", line.strip()) for line in result.output.splitlines()]
+
+
+SIMILAR = ["rdkit", "tanimoto", "", "0.2", "higher", "guard-rail"]
+MW_UP_TO_40 = ["rdkit", "mw", "", "0-40", "range", "guard-rail"]
+
+
+def test_annotate_scores_every_seed_by_default(tmp_path):
+    # each is 1.0 similar to itself: as in a run, no guard-rail for a seed
+    unlike = ["rdkit", "tanimoto", "", "0.5", "lower", "guard-rail"]
+    root = _inputs(tmp_path, [QED, MW_UP_TO_40, unlike])
+    _seed(root, "smiles\nCCO\nCO\n")
+
+    lines = _lines(_annotate("-p", str(root)))
+
+    assert lines == [
+        ["seed", "qed", "mw", "tanimoto", "cutoff", "guard-rails", "smiles"],
+        [">= 0", "0-40", "<= 0.5"],
+        ["s0", "0.4068", "46.07", "1 (itself)", "met", "fails mw", "CCO"],
+        ["s1", "0.3853", "32.04", "1 (itself)", "met", "pass", "CO"],
+    ]
+
+
+def test_annotate_scores_one_molecule_against_the_seeds(tmp_path):
+    root = _inputs(tmp_path, [QED, SIMILAR])
+    _seed(root, "smiles\nc1ccccc1\nCCO\n")
+
+    lines = _lines(_annotate("-p", str(root), "--smiles", "CO"))
+    [*_, seed] = _lines(_annotate("-p", str(root), "--smiles", "OCC"))
+
+    assert lines == [
+        ["qed", "tanimoto", "cutoff", "guard-rails", "smiles"],
+        [">= 0", ">= 0.2"],
+        ["0.3853", "0.2857 (s1)", "met", "pass", "CO"],
+    ]
+    assert seed[0] == "s1" and seed[2] == "1 (itself)"
 
 
 def test_annotate_without_a_seed_leaves_tanimoto_out(tmp_path):
     root = _inputs(tmp_path, [QED, TANIMOTO])
 
     result = _annotate("-p", str(root), "--smiles", "CO")
+    nothing = _annotate("-p", str(root))
 
     assert result.exit_code == 0, result.output
-    assert "tanimoto [guard-rail] (>= 0.5): needs a seed" in result.output
-    assert "primary cutoff satisfied" in result.output
+    assert "tanimoto (>= 0.5) needs a seed (input/seeds.csv): not counted" in (
+        result.output
+    )
+    assert "guard-rails" not in result.output
+    assert nothing.exit_code == 1
+    assert "give a molecule: --smiles, or seeds in input/seeds.csv" in nothing.output
 
 
-def test_annotate_a_single_tanimoto_uses_the_project_seed(tmp_path):
+def test_annotate_with_one_model(tmp_path, monkeypatch):
     root = _inputs(tmp_path)
-    args = ["-p", str(root), "--source", "rdkit", "--model", "tanimoto"]
-
-    without = _annotate(*args, "--smiles", "CO")
+    tanimoto = ["-p", str(root), "--model", "tanimoto", "--smiles", "CO"]
+    without = _annotate(*tanimoto)
     _seed(root, "smiles\nCCO\n")
-    seeded = _annotate(*args, "--smiles", "CO")
+    monkeypatch.chdir(tmp_path)  # not a project
 
     assert without.exit_code == 1
     assert "tanimoto compares molecules with the seeds" in without.output
-    assert seeded.exit_code == 0, seeded.output
-    assert "tanimoto: 0.2857142857142857" in seeded.output
-
-
-def test_annotate_gives_the_tanimoto_to_the_nearest_seed(tmp_path):
-    root = _inputs(
-        tmp_path, [QED, ["rdkit", "tanimoto", "", "0.2", "higher", "guard-rail"]]
-    )
-    _seed(root, "smiles\nCCO\nCO\n")
-    single = ["-p", str(root), "--source", "rdkit", "--model", "tanimoto"]
-
-    result = _annotate("-p", str(root), "--smiles", "CO")
-    one_model = _annotate(*single, "--smiles", "CO")
-
-    assert result.exit_code == 0, result.output
-    line = "tanimoto [guard-rail] (>= 0.2): 1.0 (nearest seed: s1)"
-    assert line in result.output
-    assert "guard-rails all satisfied" in result.output
-    assert one_model.exit_code == 0, one_model.output
-    assert "tanimoto: 1.0 (nearest seed: s1)" in one_model.output
-
-
-def _annotate(*args):
-    return CliRunner().invoke(cli, ["annotate", *args])
-
-
-def test_annotate_prints_values_priorities_and_the_cutoff_summary(tmp_path):
-    root = _inputs(
-        tmp_path, [QED, ["rdkit", "mw", "", "0-1000", "range", "guard-rail"]]
-    )
-
-    result = _annotate("-p", str(root), "--smiles", "CCO")
-
-    assert result.exit_code == 0, result.output
-    assert "qed [primary] (>= 0)" in result.output
-    assert "mw [guard-rail] (0-1000)" in result.output
-    assert "primary cutoff satisfied" in result.output
-    assert "guard-rails all satisfied" in result.output
-
-
-def test_annotate_reports_a_broken_guard_rail(tmp_path):
-    root = _inputs(
-        tmp_path, [QED, ["rdkit", "mw", "", "250-450", "range", "guard-rail"]]
-    )
-
-    result = _annotate("-p", str(root), "--smiles", "CCO")
-
-    assert "guard-rails NOT all satisfied" in result.output
+    assert _lines(_annotate(*tanimoto)) == [
+        ["tanimoto", "smiles"],
+        ["0.2857 (s0)", "CO"],
+    ]
+    # no project, no cluster and no question about where: RDKit runs here
+    assert _lines(_annotate("--model", "mw", "--smiles", "CCO")) == [
+        ["mw", "smiles"],
+        ["46.07", "CCO"],
+    ]
 
 
 def test_annotate_needs_only_the_annotators(tmp_path):
@@ -994,60 +990,46 @@ def test_annotate_needs_only_the_annotators(tmp_path):
     assert result.exit_code == 0, result.output
 
 
-def test_annotate_a_single_in_house_model_needs_no_project(
-    tmp_path, store_root, monkeypatch
-):
-    monkeypatch.chdir(tmp_path)
-
-    result = _annotate("--source", "rdkit", "--model", "mw", "--smiles", "CCO")
-
-    assert result.exit_code == 0, result.output
-    assert "mw: 46.069" in result.output
-    assert "cutoff" not in result.output
-
-
-def test_annotate_a_single_hub_model_needs_its_version(tmp_path):
-    root = _inputs(tmp_path)
-
-    result = CliRunner().invoke(
-        cli,
-        ["annotate", "-p", str(root), "--source", "ersilia", "--model", "eos4zfy"]
-        + ["--smiles", "CCO"],
-    )
-
-    assert result.exit_code == 1
-    assert "eos4zfy has no version: give its major version, e.g. v1" in result.output
-
-
-def test_annotate_a_single_hub_model_runs_its_image(tmp_path, store_root, monkeypatch):
+def test_annotate_a_hub_model_here_runs_its_image(tmp_path, store_root, monkeypatch):
     from chemsampler.hub.client import HubModel
 
     monkeypatch.setattr("chemsampler.models.hub_annotator.HubModel", HubModel)
-    root = _inputs(tmp_path)  # eos8nyg and eos9taz are fetched, eos4zfy is not
-    command = ["annotate", "-p", str(root), "--source", "ersilia"]
-    command += ["--model", "eos4zfy@v1", "--smiles", "CCO"]
+    command = ["--local", "--model", "eos4zfy@v1", "--smiles", "CCO"]
 
-    missing = CliRunner().invoke(cli, command)
+    missing = _annotate(*command)
     _fetch(store_root / "sif", "eos4zfy")
-    found = CliRunner().invoke(cli, command)
+    found = _annotate(*command)
 
     assert missing.exit_code == 1
     assert f"no image in {store_root / 'sif'} for eos4zfy v1" in missing.output
     assert "run `chemsampler fetch --local eos4zfy@v1`" in missing.output
-    assert found.exit_code == 0, found.output
-    assert "eos4zfy: 1.0" in found.output
+    assert _lines(found) == [["eos4zfy", "smiles"], ["1", "CCO"]]
 
 
-def test_annotate_requires_smiles(tmp_path):
-    root = _inputs(tmp_path)
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        (["--smiles", "CCO CCN"], "--smiles takes one SMILES"),
+        (["--smiles", "C1CC"], "--smiles takes one SMILES"),
+        (["--smiles", "CCO"], "not inside a project"),
+        (["--smiles", "CCO", "--model", "qued"], "unknown model 'qued'; give mw, qed"),
+        (["--smiles", "CCO", "--model", "eos4zfy"], "eos4zfy has no version"),
+        (
+            ["--smiles", "CCO", "--model", "mw", "--local", "--hpc", "x"],
+            "give --hpc NAME or --local, not both",
+        ),
+    ],
+)
+def test_annotate_says_what_is_wrong(tmp_path, monkeypatch, args, message):
+    monkeypatch.chdir(tmp_path)
 
-    result = _annotate("-p", str(root))
+    result = _annotate(*args)
 
-    assert result.exit_code != 0
-    assert "--smiles" in result.output
+    assert result.exit_code == 1
+    assert message in result.output
 
 
-def test_annotate_reports_errors_in_red_and_exits_nonzero(tmp_path):
+def test_annotate_reports_a_missing_file(tmp_path):
     root = _inputs(tmp_path)
     (root / "input" / "annotators.csv").unlink()
 
@@ -1057,23 +1039,6 @@ def test_annotate_reports_errors_in_red_and_exits_nonzero(tmp_path):
     assert f"annotators is required: write {root / 'input' / 'annotators.csv'}" in (
         result.output
     )
-
-
-@pytest.mark.parametrize(
-    "args, message",
-    [
-        (["--source", "rdkit"], "go together"),
-        (["--model", "mw"], "go together"),
-        ([], "not inside a project"),
-    ],
-)
-def test_annotate_rejects_inconsistent_options(tmp_path, monkeypatch, args, message):
-    monkeypatch.chdir(tmp_path)
-
-    result = _annotate("--smiles", "CCO", *args)
-
-    assert result.exit_code == 1
-    assert message in result.output
 
 
 # --- catalog --update --------------------------------------------------------------------------
@@ -1525,7 +1490,7 @@ REMOVED = {
     + ["--path-to-envs", "--samplers", "--annotators"]
     + ["--output-dir", "--backend"],
     "annotate": ["--config", "--path-to-models", "--path-to-model-repositories"]
-    + ["--path-to-envs", "--annotators", "--backend"],
+    + ["--path-to-envs", "--annotators", "--backend", "--source"],
     "catalog": ["--config", "--path-to-model-repositories", "--path-to-envs"],
 }
 

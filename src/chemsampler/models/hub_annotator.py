@@ -52,6 +52,7 @@ class HubAnnotator:
             )
         self.model_id = model_id
         self.column = column
+        self.version = version
         self._hub_model = HubModel(model_id, version)
 
     def score(self, smiles_list: list[str]) -> dict[str, float]:

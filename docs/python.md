@@ -4,8 +4,8 @@ Samplers (generators and similarity models) propose molecules, and annotators
 score them. `search` alternates the two, round by round. Exactly one annotator is
 **primary** (optimized); every other one is a **guard-rail** (a molecule that does
 not satisfy it never becomes a seed and is never the best). A lighter
-`annotate(smiles, annotators, seeds)` scores one molecule with no sampling or
-rounds, which is handy for checking a seed's baseline.
+`annotate(smiles, annotators, seeds)` scores one or several molecules with no sampling
+or rounds, which is handy for checking the seeds' baseline.
 
 ## What happens in a round
 
