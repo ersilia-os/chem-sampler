@@ -46,6 +46,8 @@ class Job:
     state: JobState | None = None
     #: Since when Slurm has not known the job (just submitted, or lost), if it does not.
     unknown_since: float | None = None
+    #: Why it failed, once it has.
+    failure: str | None = None
 
     @property
     def name(self) -> str:

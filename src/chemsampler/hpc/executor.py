@@ -20,6 +20,7 @@ import click
 import pandas as pd
 
 from ..execution import Ran, seed_id
+from ..hub.client import ModelFailed, read_output
 from .jobs import Job, stage_folder, write_model_job, write_script_job
 from .profiles import Profile, load_profile
 from .slurm import DONE, FAILED, PENDING, RUNNING, Cluster, ClusterImages, sbatch_argv
@@ -140,7 +141,8 @@ class SlurmExecutor:
         there = self._there(job.folder)
         write_model_job(job, model, smiles_list, record, self.profile.sif, there)
         self._run(job)
-        return Ran(pd.read_csv(job.folder / "output.csv"), job.state.elapsed or 0.0)
+        table = read_output(job.folder / "output.csv", job.what)
+        return Ran(table, job.state.elapsed or 0.0)
 
     def run_script(self, name: str, body: str) -> pd.DataFrame:
         """Run a shell script of chemsampler's own as one job; its `output.csv`."""
@@ -161,7 +163,11 @@ class SlurmExecutor:
         yield
         jobs = self._stage_jobs()
         if jobs:
-            self.say(f"{label}: {len(jobs)} job(s) done ({self._minutes()})")
+            failed = sum(job.failure is not None for job in jobs)
+            but = f", {failed} failed" if failed else ""
+            self.say(
+                f"{label}: {len(jobs) - failed} job(s) done{but} ({self._minutes()})"
+            )
         self._write_record()
 
     # --- the run's lifetime ---------------------------------------------------------
@@ -316,6 +322,8 @@ class SlurmExecutor:
             while True:
                 if self._failure is not None:
                     raise RuntimeError(self._failure)
+                if job.failure is not None:
+                    raise ModelFailed(job.failure)
                 if self._stop.is_set():
                     raise RuntimeError("the run was stopped")
                 if job.state is not None and job.state.category == DONE:
@@ -338,10 +346,12 @@ class SlurmExecutor:
                 return
             if time.monotonic() > deadline:
                 why = f" ({error})" if error else ""
-                raise RuntimeError(
+                job.failure = (
                     f"{job.what}: Slurm job {job.job_id} completed but its output "
                     f"never appeared in {there}{why}; see {job.folder / 'slurm.err'}"
                 )
+                # an error is the cluster's (it did not answer), not the model's
+                raise (RuntimeError if error else ModelFailed)(job.failure)
             if self._stop.wait(_OUTPUT_RETRY_SECONDS):
                 raise RuntimeError("the run was stopped")
 
@@ -352,7 +362,8 @@ class SlurmExecutor:
                 live = [
                     j
                     for j in self._jobs
-                    if j.state is None or j.state.category in (PENDING, RUNNING)
+                    if j.failure is None
+                    and (j.state is None or j.state.category in (PENDING, RUNNING))
                 ]
             if live:
                 try:
@@ -382,11 +393,11 @@ class SlurmExecutor:
             if state is None:
                 job.unknown_since = job.unknown_since or time.monotonic()
                 if time.monotonic() - job.unknown_since >= _UNKNOWN_SECONDS:
-                    self._fail(f"{job.what}: Slurm no longer knows job {job.job_id}")
+                    job.failure = f"{job.what}: Slurm no longer knows job {job.job_id}"
                 continue
             job.unknown_since, job.state = None, state
             if state.category == FAILED:
-                self._fail(self._failure_message(job))
+                job.failure = self._failure_message(job)
 
     def _fail(self, message: str) -> None:
         with self._lock:
@@ -432,7 +443,10 @@ class SlurmExecutor:
             return
         tally = {PENDING: 0, RUNNING: 0, DONE: 0, FAILED: 0}
         for job in jobs:
-            tally[PENDING if job.state is None else job.state.category] += 1
+            if job.failure is not None:
+                tally[FAILED] += 1
+            else:
+                tally[PENDING if job.state is None else job.state.category] += 1
         counts = tuple(tally.values())
         if counts == self._counts:
             return

@@ -450,7 +450,7 @@ def test_a_job_slurm_does_not_know_counts_as_lost_only_after_ten_minutes(tmp_pat
     assert executor._failure is None
     job.unknown_since -= 2
     executor._update([job], {})
-    assert "Slurm no longer knows job 1000" in executor._failure
+    assert "Slurm no longer knows job 1000" in job.failure
 
 
 def test_a_resumed_cluster_run_cancels_what_a_killed_attempt_left_and_keeps_its_record(

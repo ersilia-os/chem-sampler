@@ -20,6 +20,22 @@ SIMILARITY_MODEL_IDS = frozenset(
 )
 
 
+class ModelFailed(RuntimeError):
+    """
+    One model call that failed: the model crashed, ran out of time or memory, or
+    left no output. Other calls may still be fine, unlike with the other errors
+    (no image, no cluster).
+    """
+
+
+def read_output(path, what: str) -> pd.DataFrame:
+    """A model's output table, or `ModelFailed` if it is not one."""
+    try:
+        return pd.read_csv(path)
+    except (OSError, ValueError) as e:  # pandas' parsing errors are ValueErrors
+        raise ModelFailed(f"{what}: its output cannot be read: {e}") from e
+
+
 def not_allowed_similarity_message(model_id: str) -> str:
     """Error text for a similarity model chemsampler does not support."""
     allowed = ", ".join(sorted(SIMILARITY_MODEL_IDS))
@@ -109,9 +125,9 @@ class HubModel:
                     argv, check=True, capture_output=True, text=True
                 )
             except subprocess.CalledProcessError as e:
-                raise RuntimeError(
+                raise ModelFailed(
                     f"{self.model_id}: run.sh failed (exit {e.returncode})\n"
                     f"stdout: {e.stdout}\nstderr: {e.stderr}"
                 ) from e
             logger.debug(result.stdout)
-            return pd.read_csv(os.path.join(tmp_dir, "output.csv"))
+            return read_output(os.path.join(tmp_dir, "output.csv"), self.model_id)
