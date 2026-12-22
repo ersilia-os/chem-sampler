@@ -10,6 +10,7 @@ import os
 import pandas as pd
 
 from . import execution
+from .models import _rdkit_scores
 from .models.annotator import NEEDS_SEED, TanimotoAnnotator
 from .models.spec import (
     AnnotatorDirection,
@@ -20,6 +21,10 @@ from .models.spec import (
 )
 from .utils.logging import logger
 from .utils.similarity import tanimoto_to_seed
+
+#: The column with each compound's highest similarity to any seed so far. A round's
+#: table always has it, and a `TanimotoAnnotator` with this id fills the same one.
+TANIMOTO = "tanimoto"
 
 _RESERVED_COLUMNS = {
     "smiles",
@@ -88,9 +93,10 @@ def annotate(smiles: str, annotators: list[AnnotatorSpec], seeds=None) -> pd.Dat
             ),
         )
     }
-    nearest = _nearest_seeds(annotators, [smiles])
+    if tanimotos_of(annotators):
+        values["nearest_seed"] = _nearest_seeds(seeds, [smiles])[smiles][1]
     row = {"smiles": smiles, "source": "input"}
-    row |= _judged(values, annotators, None if nearest is None else nearest.get(smiles))
+    row |= values | _verdicts(values, annotators)
     return pd.DataFrame([row])
 
 
@@ -107,9 +113,9 @@ def table_columns(annotators: list[AnnotatorSpec]) -> list[str]:
 def cell_columns(annotators: list[AnnotatorSpec]) -> list[str]:
     """The columns that say how a molecule scored, whichever seed it came from."""
     columns = [spec.annotator_id for spec in annotators]
-    if _tanimotos(annotators):
-        columns.append("nearest_seed")
-    return [*columns, "cutoff_satisfied", "guardrails_satisfied"]
+    if TANIMOTO not in columns:
+        columns.append(TANIMOTO)
+    return [*columns, "nearest_seed", "cutoff_satisfied", "guardrails_satisfied"]
 
 
 def read_table(path, text_columns: tuple[str, ...]) -> pd.DataFrame:
@@ -132,28 +138,24 @@ def write_table(path, table: pd.DataFrame) -> None:
     os.replace(f"{path}.partial", path)
 
 
-def _judged(
-    values: dict[str, float], annotators: list[AnnotatorSpec], nearest: str | None
-) -> dict:
-    """A molecule's cells: every annotator's value, then whether the cutoffs are met.
+def _verdicts(values: dict, annotators: list[AnnotatorSpec]) -> dict:
+    """Whether a molecule's values meet the cutoffs.
 
     `cutoff_satisfied` is the primary's (NaN without a primary or a cutoff); the
     guard-rails decide `guardrails_satisfied`.
     """
     primary = primary_of(annotators)
-    guards = guards_of(annotators)
-    cells = dict(values)
-    if _tanimotos(annotators):  # NaN, as an empty cell reads back
-        cells["nearest_seed"] = float("nan") if nearest is None else nearest
-    cells["cutoff_satisfied"] = (
-        cutoff_satisfied(values[primary.annotator_id], primary)
-        if primary is not None and has_cutoff(primary)
-        else float("nan")
-    )
-    cells["guardrails_satisfied"] = all(
-        cutoff_satisfied(values[spec.annotator_id], spec) for spec in guards
-    )
-    return cells
+    return {
+        "cutoff_satisfied": (
+            cutoff_satisfied(values[primary.annotator_id], primary)
+            if primary is not None and has_cutoff(primary)
+            else float("nan")
+        ),
+        "guardrails_satisfied": all(
+            cutoff_satisfied(values[spec.annotator_id], spec)
+            for spec in guards_of(annotators)
+        ),
+    }
 
 
 def round_table(
@@ -170,12 +172,15 @@ def round_table(
     found : dict[str, dict[str, str]]
         For each seed's id, its molecules and what proposed each (`source`).
     seeds : dict[str, str]
-        The SMILES of those seeds.
+        The SMILES of all the seeds so far, those included: what `tanimoto`
+        compares with.
     annotators : list[AnnotatorSpec]
         What scores them.
     known : dict[str, dict], optional
         The cells (`cell_columns`) of the molecules already scored. They are used
-        again, and those molecules' `new` is False.
+        again as they are, `tanimoto` too: it stays the similarity to the seeds
+        there were when the molecule was first found. Those molecules' `new` is
+        False.
 
     Returns
     -------
@@ -191,7 +196,7 @@ def round_table(
             if smiles not in taken:
                 taken.add(smiles)
                 fresh.setdefault(seed, []).append(smiles)
-    cells = {**known, **_score(fresh, annotators)}
+    cells = {**known, **_score(fresh, annotators, seeds)}
     rows = []
     for seed, molecules in found.items():
         to_seed = tanimoto_to_seed(seeds[seed], list(molecules))
@@ -211,10 +216,13 @@ def round_table(
 
 
 def _score(
-    molecules: dict[str, list[str]], annotators: list[AnnotatorSpec]
+    molecules: dict[str, list[str]],
+    annotators: list[AnnotatorSpec],
+    seeds: dict[str, str],
 ) -> dict[str, dict]:
     """The cells of each molecule: one call per seed and annotator, side by side
     on a cluster."""
+    annotators = against(annotators, seeds)
     pairs = [(seed, spec) for seed in molecules for spec in annotators]
 
     def score(pair):
@@ -228,7 +236,7 @@ def _score(
     }
     cells = {}
     for seed, smiles_list in molecules.items():
-        nearest = _nearest_seeds(annotators, smiles_list) or {}
+        nearest = _nearest_seeds(seeds, smiles_list)
         for smiles in smiles_list:
             values = {
                 spec.annotator_id: scores[seed, spec.annotator_id].get(
@@ -236,7 +244,9 @@ def _score(
                 )
                 for spec in annotators
             }
-            cells[smiles] = _judged(values, annotators, nearest.get(smiles))
+            values.setdefault(TANIMOTO, nearest[smiles][0])
+            values["nearest_seed"] = nearest[smiles][1]
+            cells[smiles] = values | _verdicts(values, annotators)
     return cells
 
 
@@ -300,9 +310,16 @@ def validate_annotators(
         raise ValueError(
             f"annotator_id cannot be one of the reserved names: {reserved}"
         )
+    others = set(ids) - {spec.annotator_id for spec in tanimotos_of(annotators)}
+    if TANIMOTO in others:
+        raise ValueError(
+            f"annotator_id {TANIMOTO!r} is only for a TanimotoAnnotator: every "
+            "table has that column"
+        )
 
 
-def _tanimotos(annotators: list[AnnotatorSpec]) -> list[AnnotatorSpec]:
+def tanimotos_of(annotators: list[AnnotatorSpec]) -> list[AnnotatorSpec]:
+    """Those that measure the similarity to the seeds."""
     return [s for s in annotators if isinstance(s.annotator, TanimotoAnnotator)]
 
 
@@ -310,7 +327,7 @@ def against(
     annotators: list[AnnotatorSpec], seeds: dict[str, str]
 ) -> list[AnnotatorSpec]:
     """The annotators, with every Tanimoto one comparing molecules to these seeds."""
-    tanimotos = _tanimotos(annotators)
+    tanimotos = tanimotos_of(annotators)
     if tanimotos and not seeds:
         raise ValueError(NEEDS_SEED)
     return [
@@ -321,16 +338,18 @@ def against(
     ]
 
 
-def _nearest_seeds(
-    annotators: list[AnnotatorSpec], smiles_list: list[str]
-) -> dict[str, str] | None:
-    """The seed each molecule is most similar to; None without a Tanimoto annotator."""
-    tanimotos = _tanimotos(annotators)
-    return tanimotos[0].annotator.nearest(smiles_list) if tanimotos else None
+def _nearest_seeds(seeds: dict[str, str], smiles_list: list[str]) -> dict[str, tuple]:
+    """Each molecule's highest similarity to any seed, and that seed's id."""
+    ids, nan = list(seeds), float("nan")  # NaN, as an empty cell reads back
+    found = _rdkit_scores.nearest(list(seeds.values()), smiles_list)
+    return {
+        smiles: (nan, nan) if n is None else (n[0], ids[n[1]])
+        for smiles, n in zip(smiles_list, found)
+    }
 
 
 def warn_if_pointless(primary: AnnotatorSpec) -> None:
-    if _tanimotos([primary]) and primary.direction == "higher":
+    if tanimotos_of([primary]) and primary.direction == "higher":
         logger.warning(
             f"{primary.annotator_id} (higher) is the primary: nothing can be more "
             "similar to a seed than the seed itself (1.0), so the run cannot "

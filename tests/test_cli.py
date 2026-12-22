@@ -792,7 +792,12 @@ def test_a_stopped_run_with_a_tanimoto_annotator_resumes(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "key, value", [("tanimoto_cutoff", 0.3), ("original_seed_smiles", "CCO")]
+    "key, value",
+    [
+        ("tanimoto_cutoff", 0.3),
+        ("original_seed_smiles", "CCO"),
+        ("max_seed_tanimoto", 1.0),
+    ],
 )
 def test_resume_refuses_a_run_made_with_the_removed_options(
     tmp_path, monkeypatch, key, value

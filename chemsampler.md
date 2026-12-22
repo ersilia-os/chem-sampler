@@ -126,13 +126,14 @@ When unsure whether something is the user's call, treat it as theirs and ask.
    `run --seed-smiles` gives a single seed instead of the file.
 
 5. **Tanimoto constraint (optional).** Ask
-   whether to bound similarity to the seeds at all (the value is the highest to any of
-   them). `init` writes `rdkit,tanimoto,,1,lower,guard-rail`, which accepts any
-   similarity; candidates identical to a seed (same InChIKey) are always dropped. To
-   bound it, change that row to
-   `rdkit,tanimoto,,<cutoff>,<direction>,guard-rail` in `annotators.csv`
-   (`higher` = stay at least this similar; `lower` = novelty-seeking, stay at
-   most this similar; `range` = both). It can also be a
+   whether to bound similarity to the seeds at all. The value is the highest to any seed
+   so far, the inputs and those the run adds; without a bound it is only reported, and
+   candidates identical to a seed (same InChIKey) are always dropped. To bound it, add
+   `rdkit,tanimoto,,<cutoff>,<direction>,guard-rail` to `annotators.csv`
+   (`higher` = stay at least this similar to some seed, though the search can drift from
+   the inputs step by step; `lower` = novelty-seeking, stay at most this similar to every
+   seed, which also rejects small improvements on a good one, so start around 0.8;
+   `range` = both). It can also be a
    primary (`lower` drives the search away from the seeds; `higher` cannot
    improve on a seed's 1.0). Run it through the feasibility check from step 2 — it's always
    `[0, 1]`.
@@ -239,8 +240,6 @@ When unsure whether something is the user's call, treat it as theirs and ask.
      smaller numbers for a first try (e.g. 3 rounds, 3 new seeds, 10 pairs).
    - `--top-compounds` (3), `--max-attempts` (5): how a pair is rated, and how often it
      may run.
-   - `--max-seed-tanimoto` (1, no limit): below 1, keeps near copies out of a round's new
-     seeds.
    - `--max-stale-rounds` (3; 0 never stops) and `--tolerance` (0.0): when to give up.
    - `--max-wait` (60): minutes to wait for a cluster that cannot be reached.
    - Where the models run: by default as Slurm jobs on the profile `config.json`

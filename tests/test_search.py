@@ -165,20 +165,54 @@ def test_a_pair_that_repeats_itself_or_was_run_enough_is_not_run_again():
     assert result.pairs["new_to_pair"].tolist() == [1, 1, 1, 0, 1]
 
 
-def test_near_copies_can_be_kept_out_of_the_seeds_of_one_round():
-    # alkylbenzenes: neighbours in the series are much alike, pyridine is not
+def test_a_tanimoto_guard_rail_also_counts_the_seeds_just_picked():
+    # alkylbenzenes: all unlike the input, much alike among them; pyridine is not
     chains = ["CCCCCCc1ccccc1", "CCCCCCCc1ccccc1", "CCCCCCCCc1ccccc1"]
     table = {"CCO": [[*chains, "c1ccncc1"]]}
     scores = {"CCO": 0, **dict(zip(chains, (9, 8, 7))), "c1ccncc1": 1}
 
-    def new_seeds(limit):
-        result = _search(
-            Sampler(table), scores, n_rounds=2, new_seeds=2, max_seed_tanimoto=limit
-        )
-        return result.seeds["smiles"].tolist()[1:]
+    def run(cutoff, direction):
+        annotators = [_primary(scores), _tanimoto(cutoff, direction)]
+        result = _search(Sampler(table), annotators, n_rounds=2, new_seeds=2)
+        return result.seeds["smiles"].tolist()[1:], result
 
-    assert new_seeds(1.0) == chains[:2]
-    assert new_seeds(0.5) == [chains[0], "c1ccncc1"]
+    assert run(1.0, "lower")[0] == chains[:2]
+    seeds, result = run(0.5, "lower")
+    assert seeds == [chains[0], "c1ccncc1"]
+    # those left out as seeds still pass: they did when they were found
+    assert result.compounds["guardrails_satisfied"].all()
+    assert run((0.0, 0.5), "range")[0] == [chains[0], "c1ccncc1"]
+    assert run(0.5, "higher")[0] == []
+
+
+def test_a_tanimoto_guard_rail_compares_with_the_seeds_of_earlier_rounds():
+    # in round 2, the near copy of s1 fails a low limit and passes a high one
+    near, far = "CCCCCCCc1ccccc1", "c1ccncc1"
+    table = {"CCO": [["CCCCCCc1ccccc1"]], "CCCCCCc1ccccc1": [[near, far]]}
+    scores = {"CCO": 0, "CCCCCCc1ccccc1": 1, near: 3, far: 2}
+
+    def passing(cutoff, direction):
+        annotators = [_primary(scores), _tanimoto(cutoff, direction)]
+        result = _search(Sampler(table), annotators, n_rounds=2)
+        found = result.rounds[2].set_index("smiles")
+        return found.index[found["guardrails_satisfied"]].tolist(), result
+
+    assert passing(0.5, "lower")[0] == [far]
+    assert passing(0.5, "lower")[1].best["smiles"] == far
+    assert passing(1.0, "lower")[0] == [near, far]
+
+
+def test_the_inputs_do_not_have_to_be_unlike_themselves(caplog, verbose_logger):
+    # the input's score stays the one to beat, although it is 1.0 similar to itself
+    annotators = [_primary({"CCO": 5, "c1ccncc1": 2}), _tanimoto(0.5, "lower")]
+
+    with caplog.at_level("WARNING"):
+        result = _search(Sampler({"CCO": [["c1ccncc1"]]}), annotators, n_rounds=1)
+
+    assert result.rounds[0]["guardrails_satisfied"].tolist() == [True]
+    assert result.rounds[1]["guardrails_satisfied"].tolist() == [True]
+    assert result.best is None and not result.summary["is_new_best"][1]
+    assert not any("does not satisfy" in r.message for r in caplog.records)
 
 
 # --- compounds ---------------------------------------------------------------------
@@ -264,12 +298,14 @@ def test_guard_rails_decide_who_wins_who_is_a_seed_and_a_pair_s_rating():
     assert result.pairs["rating"].tolist()[0] == 2.5
 
 
-def test_tanimoto_is_the_highest_to_any_input_never_to_a_later_seed():
+@pytest.mark.parametrize("guarded", [True, False])
+def test_tanimoto_is_the_highest_to_any_seed_so_far(guarded):
     # propanol comes from benzene (s0) but looks like ethanol (s1); butanol comes
-    # from propanol (s2), and is compared with the inputs only
+    # from propanol (s2), and is closest to it
     table = {"c1ccccc1": [["CCCO"]], "CCCO": [["CCCCO"]]}
     scores = {"c1ccccc1": 1, "CCO": 1, "CCCO": 2, "CCCCO": 3}
-    annotators = [_primary(scores), _tanimoto(1.0, "lower")]
+    # the measure is always in the tables, with a guard-rail or without
+    annotators = [_primary(scores), *[_tanimoto(1.0, "lower")] * guarded]
 
     result = _search(Sampler(table), annotators, ["c1ccccc1", "CCO"], n_rounds=2)
 
@@ -277,8 +313,18 @@ def test_tanimoto_is_the_highest_to_any_input_never_to_a_later_seed():
     assert (first["seed"], first["nearest_seed"]) == ("s0", "s1")
     assert first["tanimoto"] > 0.4 and first["tanimoto_to_seed"] == 0.0
     [second] = result.rounds[2].query("seed == 's2'").to_dict("records")
-    assert second["nearest_seed"] == "s1"
-    assert second["tanimoto_to_seed"] > second["tanimoto"]
+    assert second["nearest_seed"] == "s2"
+    assert second["tanimoto_to_seed"] == second["tanimoto"]
+    compounds = result.compounds.set_index("smiles")
+    for row in (first, second):
+        for column in ("tanimoto", "tanimoto_to_seed", "nearest_seed"):
+            assert compounds.loc[row["smiles"], column] == row[column]
+
+
+def test_only_a_tanimoto_annotator_can_be_called_tanimoto():
+    primary = AnnotatorSpec("tanimoto", Scores({"CCO": 1}), NO_CUTOFF, "higher")
+    with pytest.raises(ValueError, match="only for a TanimotoAnnotator"):
+        _search(Sampler({}), [primary])
 
 
 def test_a_look_alike_with_another_inchikey_is_accepted():
@@ -676,7 +722,7 @@ def test_each_table_has_its_columns(tmp_path):
         "pairs": "round,seed,sampler,attempt,state,compounds,new_to_pair,new_to_run,"
         "passing,rating,seconds",
         "seeds": "seed,smiles,inchikey,score,round,from_seed,from_sampler,input",
-        "compounds": f"smiles,inchikey,{scored},first_round,pairs",
+        "compounds": f"smiles,inchikey,{scored},tanimoto_to_seed,first_round,pairs",
     }
 
 

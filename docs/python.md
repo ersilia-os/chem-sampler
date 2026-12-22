@@ -21,9 +21,9 @@ rounds, which is handy for checking a seed's baseline.
 4. **Stopping**, see below.
 5. **Choosing the next round.**
    - *New seeds:* the best `new_seeds` molecules of the whole run that satisfy the
-     guard-rails and were never a seed, whichever input they come from. One more similar
-     than `max_seed_tanimoto` to another chosen in the same round is skipped. Each goes to
-     every sampler.
+     guard-rails and were never a seed, whichever input they come from. A `tanimoto`
+     guard-rail is checked again here, against all the seeds so far and those just
+     chosen. Each goes to every sampler.
    - *Pairs to repeat:* the `max_pairs` best-rated of all the earlier pairs. All of them
      compete by the scores they reached, so a good pair of an early round gives way to
      better ones found later.
@@ -71,10 +71,10 @@ the tables a run writes (see the README): `summary`, `compounds`, `seeds`, `pair
 `rounds[n]`, and `stopped`, why it ended. Seeds are one SMILES or a list, named `s0`,
 `s1`, ... in order.
 
-To limit similarity to the inputs, add a Tanimoto annotator, e.g.
+To limit similarity to the seeds, add a Tanimoto annotator, e.g.
 `AnnotatorSpec("tanimoto", TanimotoAnnotator(), 0.8, "lower", priority="guard-rail")`
-(from `chemsampler.models.annotator`); `search` compares molecules with all the inputs,
-not with later seeds, and takes the highest value. RDKit annotators are computed with
+(from `chemsampler.models.annotator`); `search` compares molecules with all
+the seeds so far and takes the highest value. RDKit annotators are computed with
 chemsampler's own RDKit, in this process.
 
 `search` takes one sampler or a list, e.g.

@@ -27,9 +27,6 @@ class Settings:
     max_attempts : int, optional
         Most times a pair is run, by default 5. A pair with a similarity model
         is only run once.
-    max_seed_tanimoto : float, optional
-        Highest Tanimoto similarity between the new seeds of one round, by
-        default 1.0: no limit.
     max_stale_rounds : int, optional
         How many rounds in a row may bring no improvement before the run stops,
         by default 3; 0 never stops it.
@@ -48,7 +45,6 @@ class Settings:
     max_pairs: int = 50
     top_compounds: int = 3
     max_attempts: int = 5
-    max_seed_tanimoto: float = 1.0
     max_stale_rounds: int = 3
     tolerance: float = 0.0
 
@@ -67,8 +63,3 @@ class Settings:
                 raise ValueError(
                     f"{name.replace('_', '-')} must be at least {least}, got {value}"
                 )
-        if not 0 <= self.max_seed_tanimoto <= 1:
-            raise ValueError(
-                f"max-seed-tanimoto must be between 0 and 1, got "
-                f"{self.max_seed_tanimoto}"
-            )

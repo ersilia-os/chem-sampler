@@ -67,6 +67,11 @@ def resume_cmd(path: str | None, run: str | None) -> None:
                 f"{run_dir.name} was made by an older chemsampler, before runs "
                 "rated seed-sampler pairs: start it again"
             )
+        if "max_seed_tanimoto" in record["run"]:
+            raise ValueError(
+                f"{run_dir.name} was made by an older chemsampler, before tanimoto "
+                "compared compounds with all the seeds so far: start it again"
+            )
         if "samplers" not in record:
             raise ValueError(
                 f"{run_dir.name} was made by an older chemsampler, before "

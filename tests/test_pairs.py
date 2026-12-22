@@ -77,7 +77,6 @@ def test_between_equals_the_one_tried_less_often_goes_first():
         ({"top_compounds": 0}, "top-compounds must be at least 1"),
         ({"max_attempts": 0}, "max-attempts must be at least 1"),
         ({"max_stale_rounds": -1}, "max-stale-rounds must be at least 0"),
-        ({"max_seed_tanimoto": 1.5}, "max-seed-tanimoto must be between 0 and 1"),
         ({"tolerance": float("nan")}, "tolerance must be at least 0"),
     ],
 )

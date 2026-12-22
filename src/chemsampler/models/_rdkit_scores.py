@@ -11,6 +11,7 @@ file free of chemsampler imports.
 """
 
 import csv
+import functools
 import sys
 
 from rdkit import Chem, rdBase
@@ -27,6 +28,15 @@ def _read(smiles: str):
     """RDKit's molecule, or None, without RDKit's lines about what it cannot read."""
     with rdBase.BlockLogs():
         return Chem.MolFromSmiles(smiles)
+
+
+@functools.lru_cache(maxsize=10_000)
+def _seed_fingerprint(seed: str):
+    """A seed's fingerprint, kept: a run compares with the same ones many times."""
+    mol = _read(seed)
+    if mol is None:
+        raise ValueError(f"tanimoto needs a seed RDKit can read, got {seed!r}")
+    return _MORGAN.GetFingerprint(mol)
 
 
 def score(name: str, smiles_list: list[str], *seeds: str) -> list:
@@ -48,12 +58,7 @@ def nearest(seeds, smiles_list: list[str]) -> list:
     """
     if not seeds:
         raise ValueError("tanimoto needs a seed")
-    seed_fps = []
-    for seed in seeds:
-        mol = _read(seed)
-        if mol is None:
-            raise ValueError(f"tanimoto needs a seed RDKit can read, got {seed!r}")
-        seed_fps.append(_MORGAN.GetFingerprint(mol))
+    seed_fps = [_seed_fingerprint(seed) for seed in seeds]
     found = []
     for smiles in smiles_list:
         mol = _read(smiles)

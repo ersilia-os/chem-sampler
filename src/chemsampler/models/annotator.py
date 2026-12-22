@@ -78,10 +78,11 @@ class QEDAnnotator(_RDKitAnnotator):
 
 class TanimotoAnnotator(_RDKitAnnotator):
     """
-    Similarity to the run's seeds: each molecule's highest Morgan-fingerprint
-    Tanimoto to any of them, on a 0-1 scale.
+    Similarity to the seeds: each molecule's highest Morgan-fingerprint Tanimoto
+    to any of them, on a 0-1 scale.
 
-    Built without seeds; `search` binds the run's inputs with `against`.
+    Built without seeds; `search` binds all the seeds so far, the inputs and the
+    later ones, in each round with `against`.
 
     Parameters
     ----------

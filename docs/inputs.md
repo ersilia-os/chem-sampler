@@ -72,13 +72,28 @@ Only the primary can leave it empty: a run stops once a molecule meets the prima
 cutoff, and without one goes on for all its rounds. `priority` is `primary` (optimized;
 exactly one) or `guard-rail` (a constraint every new seed must satisfy).
 
-`tanimoto` is each candidate's highest similarity to any seed of `seeds.csv` (Morgan
-fingerprints, radius 2, 2048 bits; a seed itself scores 1.0), and `nearest_seed` in
-the tables says which seed that is. The similarity to the candidate's own seed is
-always there too, as `tanimoto_to_seed`.
-As a guard-rail, `1,lower` accepts any similarity and only reports
-it. A lower cutoff (`0.8,lower`) keeps candidates away from all of them; `higher` and
-`range` work too. As a primary, `lower` pushes the search away from the seeds. `mw`, `qed` and `tanimoto` are computed by chemsampler
+Two similarities (Tanimoto, Morgan fingerprints of radius 2, 2048 bits) are always in
+the tables:
+
+| Column | Similarity to |
+|---|---|
+| `tanimoto_to_seed` | the seed the molecule was generated from |
+| `tanimoto` | all the seeds so far (the inputs, those of earlier rounds and those of its round): the highest. `nearest_seed` says which seed that is |
+
+`rdkit,tanimoto` makes the second one a guard-rail, low or high as you need:
+
+| Row of `annotators.csv` | Effect |
+|---|---|
+| `rdkit,tanimoto,,0.8,lower,guard-rail` | keeps the search away from every seed; a low cutoff also rejects small improvements on a good seed |
+| `rdkit,tanimoto,,0.4,higher,guard-rail` | keeps every molecule close to some seed; not always an input, so the search can drift away step by step |
+| `rdkit,tanimoto,,0.3-0.7,range,guard-rail` | both |
+
+A molecule keeps the `tanimoto` it had when it was first found. The guard-rail is checked
+again when a round chooses its new seeds, against all the seeds until then and those just
+chosen, so near copies do not become seeds together. The inputs do not have to satisfy
+it. As a primary, `lower` pushes the search away from the seeds.
+
+`mw`, `qed` and `tanimoto` are computed by chemsampler
 itself, with the RDKit it pins, on the machine that drives the run, also for a
 cluster run: nothing to fetch, and the same values everywhere. `column` (a multi-output Hub model) is optional.
 

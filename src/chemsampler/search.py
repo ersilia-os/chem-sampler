@@ -15,7 +15,6 @@ from .models._smiles import inchikey
 from .models.sampler import Sampled, SamplerPool
 from .models.spec import AnnotatorSpec, has_cutoff
 from .optimize import (
-    against,
     cell_columns,
     cutoff_satisfied,
     guards_of,
@@ -25,6 +24,7 @@ from .optimize import (
     read_table,
     round_table,
     table_columns,
+    tanimotos_of,
     validate_annotators,
     warn_if_pointless,
     write_table,
@@ -91,8 +91,9 @@ class Result:
         Every round's table; round 0 is the inputs. One row per seed and
         compound, seed by seed, best first. Columns: `smiles`, `seed`, `source`
         (the samplers that proposed it, `a|b`), `new` (False when an earlier
-        round had it already), one per annotator, `nearest_seed` (only with a
-        `TanimotoAnnotator`: the input its value is about), `cutoff_satisfied`
+        round had it already), one per annotator, `tanimoto` (the highest
+        similarity to any seed there was when the compound was first found) and
+        `nearest_seed` (that seed), `cutoff_satisfied`
         (the primary's; empty without a cutoff), `guardrails_satisfied` and
         `tanimoto_to_seed` (to the row's own seed).
     pairs : pandas.DataFrame
@@ -106,8 +107,8 @@ class Result:
         lineage goes back to.
     compounds : pandas.DataFrame
         Every compound generated, once (by InChIKey), best first: its scores,
-        the `first_round` that found it, and the `pairs` that gave it
-        (`s0-eos1bgt|s2-eos8nyg`).
+        `tanimoto_to_seed` (to the seed that first gave it), the `first_round`
+        that found it, and the `pairs` that gave it (`s0-eos1bgt|s2-eos8nyg`).
     best : dict or None
         The best compound that satisfies the guard-rails: its `smiles`, `score`,
         and the `round`, `seed`, `source` and `input` it came from. None when no
@@ -163,7 +164,10 @@ def search(
         `repeatable` is False is run once per seed.
     annotators : list[AnnotatorSpec]
         Exactly one primary; the rest are guard-rails. A `TanimotoAnnotator`
-        compares compounds with the inputs, not with later seeds.
+        compares compounds with all the seeds so far: the inputs, those of
+        earlier rounds and those of the round. As a guard-rail it is checked
+        again when a round's new seeds are chosen, against the seeds that joined
+        since and the ones just chosen.
     seeds : str or list[str]
         SMILES of the inputs. They are named `s0`, `s1`, ... in order, and later
         seeds go on from there. One the primary cannot score is left out.
@@ -209,7 +213,6 @@ def search(
         raise ValueError("give at least one seed")
     _check_different(inputs)
     validate_annotators(annotators)
-    annotators = against(annotators, inputs)
     warn_if_pointless(primary_of(annotators))
     settings = settings or Settings()
     state = _State(SamplerPool(list(samplers)), annotators, settings)
@@ -323,6 +326,7 @@ class _Compound:
     round: int
     seed: str
     source: str
+    to_seed: float  # its similarity to `seed`
     pairs: dict[str, None] = field(default_factory=dict)
 
 
@@ -418,6 +422,7 @@ class _State:
                     number,
                     row["seed"],
                     row["source"],
+                    row["tanimoto_to_seed"],
                 )
             for sampler in row["source"].split("|"):
                 compound.pairs[f"{row['seed']}-{sampler}"] = None
@@ -496,15 +501,16 @@ class _State:
             (c for c in self.compounds.values() if c.passes and c.key not in used),
             key=lambda c: sign * c.score,
         )
-        limit, chosen = self.settings.max_seed_tanimoto, []
+        guards = [s for s in guards_of(self.annotators) if tanimotos_of([s])]
+        taken, chosen = [seed.smiles for seed in self.seeds.values()], []
         for compound in ranked:
             if len(chosen) >= self.settings.new_seeds:
                 break
-            if limit < 1 and chosen:
-                others = [seed.smiles for seed in chosen]
-                [(closest, _)] = _rdkit_scores.nearest(others, [compound.smiles])
-                if closest > limit:
+            if guards:  # seeds have joined since the compound was found
+                [(closest, _)] = _rdkit_scores.nearest(taken, [compound.smiles])
+                if not all(cutoff_satisfied(closest, spec) for spec in guards):
                     continue
+            taken.append(compound.smiles)
             chosen.append(
                 _Seed(
                     f"s{len(self.seeds) + len(chosen)}",
@@ -586,12 +592,20 @@ class _State:
                         "smiles": c.smiles,
                         "inchikey": None if c.key == c.smiles else c.key,
                         **c.cells,
+                        "tanimoto_to_seed": c.to_seed,
                         "first_round": c.round,
                         "pairs": "|".join(c.pairs),
                     }
                     for c in ranked
                 ],
-                columns=["smiles", "inchikey", *columns, "first_round", "pairs"],
+                columns=[
+                    "smiles",
+                    "inchikey",
+                    *columns,
+                    "tanimoto_to_seed",
+                    "first_round",
+                    "pairs",
+                ],
             ),
             best=self._winner(ranked),
             stopped=stopped,
@@ -655,7 +669,7 @@ class _State:
         logger.info(f"{where}: score {score:.4g}")
         failing = [
             spec.annotator_id
-            for spec in guards_of(self.annotators)
+            for spec in _guards_of_inputs(self.annotators)
             if not cutoff_satisfied(row[spec.annotator_id], spec)
         ]
         if failing:
@@ -704,10 +718,23 @@ def _hushed(level: int):
 def _score_inputs(
     inputs: dict[str, str], annotators: list[AnnotatorSpec]
 ) -> pd.DataFrame:
-    """Round 0: the inputs themselves, scored."""
+    """
+    Round 0: the inputs themselves, scored. The similarity to the seeds is no
+    guard-rail for them: each is a seed, and 1.0 similar to itself.
+    """
     found = {seed: {smiles: "input"} for seed, smiles in inputs.items()}
     with _hushed(logging.WARNING), execution.stage("Round 0 · annotation"):
-        return round_table(found, inputs, annotators)
+        table = round_table(found, inputs, annotators)
+    guards = _guards_of_inputs(annotators)
+    table["guardrails_satisfied"] = [
+        all(cutoff_satisfied(row[spec.annotator_id], spec) for spec in guards)
+        for row in table.to_dict("records")
+    ]
+    return table
+
+
+def _guards_of_inputs(annotators: list[AnnotatorSpec]) -> list[AnnotatorSpec]:
+    return [spec for spec in guards_of(annotators) if not tanimotos_of([spec])]
 
 
 def _run_round(

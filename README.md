@@ -102,7 +102,7 @@ Exactly one annotator is **primary**, the one optimized; every other one is a
 **guard-rail**, which every candidate must satisfy and which needs a cutoff. The
 primary's cutoff is optional: a run stops once a molecule meets it, and without one
 goes on for all its rounds. Any annotator can be either, including the RDKit ones: `mw`, `qed` and
-`tanimoto`, the highest similarity to any of the seeds in `input/seeds.csv`. Every model is checked against a bundled
+`tanimoto`, the highest similarity to any seed so far. Every model is checked against a bundled
 catalog of what the Hub currently labels for each role, which works offline. The exact
 columns, the project file and the catalog are in [docs/inputs.md](docs/inputs.md); how
 seeds and pairs are chosen, and the Python API, in [docs/python.md](docs/python.md).
@@ -133,7 +133,6 @@ satisfied the guard-rails.
 | `--max-pairs` | 50 | most earlier pairs repeated per round, on top of the new ones |
 | `--top-compounds` | 3 | how many of a pair's best molecules rate it |
 | `--max-attempts` | 5 | most times a pair is run |
-| `--max-seed-tanimoto` | 1 | highest similarity between the new seeds of a round (1: no limit) |
 | `--max-stale-rounds` | 3 | rounds in a row without improvement before it stops (0: never) |
 | `--tolerance` | 0 | how much a round must beat the best score to count as an improvement |
 | `--max-wait` | 60 | minutes to wait for a cluster that cannot be reached (VPN or ssh down) before the run stops |
@@ -157,9 +156,10 @@ A run writes five kinds of tables, all of them brought up to date after every ro
 | `source` | the sampler that proposed it (`a\|b` if several did) |
 | `new` | False if an earlier round had it already |
 | one per annotator | its value, empty if it could not be computed |
-| `nearest_seed` | with a `tanimoto` annotator: the seed of `input/seeds.csv` that value is about |
+| `tanimoto` | its highest similarity to any seed so far: the inputs, those of earlier rounds and those of its round |
+| `nearest_seed` | the seed that value is about |
 | `cutoff_satisfied`, `guardrails_satisfied` | whether it meets the primary's cutoff, and every guard-rail |
-| `tanimoto_to_seed` | its similarity to its own `seed` |
+| `tanimoto_to_seed` | its similarity to its own `seed`, the one it was generated from |
 
 A molecule that an annotator cannot score stays in the tables with an empty value. A
 sampler job that fails is reported and skipped; the run stops if all those of a round

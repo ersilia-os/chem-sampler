@@ -175,9 +175,6 @@ SETTINGS = {
         "Most times a pair is run (always 1 with a similarity model, which gives "
         "the same compounds each time)."
     ),
-    "max_seed_tanimoto": (
-        "Highest Tanimoto similarity between the new seeds of a round; 1 is no limit."
-    ),
     "max_stale_rounds": (
         "Rounds in a row without improvement before the run stops; 0 never stops it."
     ),
