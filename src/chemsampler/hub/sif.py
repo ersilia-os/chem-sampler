@@ -33,6 +33,9 @@ BUCKET_URL = "https://models-sif.s3.amazonaws.com"
 #: A major version, the only kind an image exists for.
 _MAJOR = re.compile(r"v[1-9][0-9]*")
 
+#: Up to where `latest_image` looks: well above the highest there is (v5 in 2026).
+_HIGHEST_MAJOR = 9
+
 #: What a download script writes as its result (one row), or `error` alone.
 FACTS = ("sha256", "size", "docker", "framework", "consistency")
 
@@ -218,6 +221,18 @@ def remote(name: str, timeout: float = 30) -> Remote | None:
         raise RuntimeError(f"cannot reach {BUCKET_URL}: {e}") from e
 
 
+def latest_image(model_id: str) -> tuple[str, int] | None:
+    """
+    The newest major version a model has an image for, and its size in bytes; None
+    if it has none. The versions are tried one by one: the bucket cannot be listed.
+    """
+    for major in range(_HIGHEST_MAJOR, 0, -1):
+        found = remote(image_name(model_id, f"v{major}"))
+        if found is not None:
+            return f"v{major}", found.size
+    return None
+
+
 def download_script(model_id: str, name: str, folder: str, size: int) -> str:
     """
     The body of the shell script that downloads one image into `folder` (as the
@@ -308,6 +323,20 @@ def _write_record(folder, name: str, record: dict) -> None:
     os.replace(partial, path)
 
 
+def _plan(settled, sizes: list[int]) -> str:
+    """'9 already there, 1 to download (0.4 GB)', before the downloads start."""
+    states = [r.status for r in settled]
+    parts = [f"{states.count('present') + states.count('stale')} already there"]
+    if "stale" in states:
+        parts[0] += f" ({states.count('stale')} rebuilt since)"
+    parts.append(f"{len(sizes)} to download")
+    if sizes:
+        parts[-1] += f" ({sum(sizes) / 1e9:.2f} GB)"
+    if "failed" in states:
+        parts.append(f"{states.count('failed')} not available")
+    return ", ".join(parts)
+
+
 def fetch_images(
     versions: dict,
     images,
@@ -315,6 +344,7 @@ def fetch_images(
     run=run_here,
     map_=map,
     force: bool = False,
+    tell=None,
 ) -> list[Fetched]:
     """
     Fetch the images of these models into `images`, unless already there.
@@ -333,6 +363,9 @@ def fetch_images(
         by side).
     force : bool, optional
         Download again an image the bucket has rebuilt since it was fetched.
+    tell : callable, optional
+        Called once with a line saying what is there and what will be
+        downloaded, before any download.
 
     Returns
     -------
@@ -365,10 +398,12 @@ def fetch_images(
                 model_id,
                 version,
                 "stale",
-                "models-sif has a newer image; fetch --force replaces it",
+                "models-sif has a newer image; `fetch -f` replaces it",
             )
         else:
             todo.append((model_id, version, name, found))
+    if tell is not None:
+        tell(_plan(results.values(), [found.size for *_, found in todo]))
 
     def download(item) -> Fetched:
         model_id, version, name, found = item

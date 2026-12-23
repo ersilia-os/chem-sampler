@@ -1,16 +1,16 @@
-"""Load and validate chemsampler's inputs: similarity, generators and annotators."""
+"""Load and validate chemsampler's inputs: molecules, samplers and annotators."""
 
 import csv
 import datetime
 import math
+import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..hub.catalog import validate_models
 from ..models.annotator import RDKIT_ANNOTATORS
-from ..models.generator import GeneratorPool, HubGenerator
 from ..models.hub_annotator import HubAnnotator
-from ..models.similarity import HubSimilarity
+from ..models.sampler import HubSampler
 from ..models.spec import AnnotatorSpec
 from ..project import OLD_KEYS, PROJECT_FILE, Project, find_project, old_keys_error
 from ..utils.jsonfile import is_list_of, is_text, read_object
@@ -26,14 +26,23 @@ from .schema import (
     parse_annotator,
 )
 
-#: The three model lists. Each comes from its argument (a CSV file), a key of the config
-#: file, or a CSV of the same name in the `path_to_models` folder (or, failing
-#: all of those, in the working directory). similarity.csv and generators.csv
-#: have the columns `model,version`; annotators.csv those of `schema.REQUIRED_FIELDS`.
-INPUT_NAMES = ("similarity", "generators", "annotators")
-#: The seeds: `smiles.csv`, found the same way, with a single column `smiles`.
-SEED_NAME = "smiles"
-PATH_KEYS = ("path_to_models", "path_to_runs")
+#: The two model lists. Each comes from its argument (a CSV file), a key of the config
+#: file, or a CSV of the same name in the `path_to_input` folder (or, failing
+#: all of those, in the working directory). samplers.csv has the columns
+#: `model,version`; annotators.csv those of `schema.REQUIRED_FIELDS`.
+INPUT_NAMES = ("samplers", "annotators")
+#: The molecules to start from: `seeds.csv`, found the same way, with a single
+#: column `smiles`.
+SEED_NAME = "seeds"
+SEED_COLUMN = "smiles"
+#: Files of earlier versions, and what each one is now.
+OLD_FILES = {
+    "generators.csv": "samplers.csv",
+    "similarity.csv": "samplers.csv",
+    "smiles.csv": "seeds.csv",
+    "input.csv": "seeds.csv",
+}
+PATH_KEYS = ("path_to_input", "path_to_runs")
 CONFIG_KEYS = (*PATH_KEYS, *INPUT_NAMES)
 
 
@@ -50,10 +59,9 @@ class FetchPlan:
 
 @dataclass(frozen=True)
 class Inputs:
-    """Everything `hill_climb` needs from the user, validated and built."""
+    """Everything `search` needs from the user, validated and built."""
 
-    generators: GeneratorPool | None
-    similarity: list[HubSimilarity]
+    samplers: list[HubSampler]
     annotators: list[AnnotatorSpec]
     runs_dir: str | None
     seeds: tuple[str, ...] = ()
@@ -62,17 +70,11 @@ class Inputs:
 
     def describe(self) -> dict:
         """What was resolved, to save next to a run's results."""
-
-        def model(model_id):
-            return {"model": model_id, "version": self.versions.get(model_id)}
-
         return {
-            "similarity": ([model(s.model_id) for s in self.similarity] or None),
-            "generators": (
-                None
-                if self.generators is None
-                else [model(g.model_id) for g in self.generators.generators]
-            ),
+            "samplers": [
+                {"model": s.model_id, "version": self.versions.get(s.model_id)}
+                for s in self.samplers
+            ],
             "annotators": [
                 {
                     "model": spec.annotator_id,
@@ -86,35 +88,35 @@ class Inputs:
         }
 
     def new_run_dir(self) -> Path | None:
-        """A fresh, dated folder under `runs/` for one run's results."""
+        """
+        A fresh folder under `runs/` for one run's results, named by when it
+        started and a random id: `2026-12-21_14-54-46_a3f9c2`.
+        """
         if self.runs_dir is None:
             return None
         # Local time: the folder name is read by whoever started the run.
         stamp = datetime.datetime.now().astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-        folder = Path(self.runs_dir) / stamp
-        suffix = 2
-        while folder.exists():
-            folder = Path(self.runs_dir) / f"{stamp}_{suffix}"
-            suffix += 1
-        return folder
+        while True:
+            folder = Path(self.runs_dir) / f"{stamp}_{secrets.token_hex(3)}"
+            if not folder.exists():
+                return folder
 
 
 def load_inputs(
     config: str | None = None,
-    path_to_models: str | None = None,
+    path_to_input: str | None = None,
     *,
-    similarity: str | None = None,
-    generators: str | None = None,
+    samplers: str | None = None,
     annotators: str | None = None,
 ) -> Inputs:
     """
     Load the inputs and check them against the catalog of Ersilia Hub models.
 
-    Annotators are required, and so is at least one of similarity and
-    generators. Each input comes from the first of these that has it: its own
-    CSV file (`similarity`, `generators`, `annotators`); the config file's key of
-    that name, or `<path_to_models>/<name>.csv` (both is an error); `<name>.csv`
-    in the working directory, which is looked at only when no folder is named.
+    Samplers and annotators are required. Each comes from the first of these
+    that has it: its own CSV file (`samplers`, `annotators`); the config file's
+    key of that name, or `<path_to_input>/<name>.csv` (both is an error);
+    `<name>.csv` in the working directory, which is looked at only when no folder
+    is named.
 
     Every Hub model is listed with its major version (`v1`). Its image is not
     looked for here: where it is depends on where the run goes (see
@@ -123,13 +125,12 @@ def load_inputs(
     Parameters
     ----------
     config : str, optional
-        JSON file with the keys `path_to_models`, `path_to_runs`, `similarity`,
-        `generators` and `annotators`. Relative paths in it are resolved against
-        the file's folder.
-    path_to_models : str, optional
-        Folder with `similarity.csv`, `generators.csv` and `annotators.csv`.
+        JSON file with the keys `path_to_input`, `path_to_runs`, `samplers` and
+        `annotators`. Relative paths in it are resolved against the file's folder.
+    path_to_input : str, optional
+        Folder with `seeds.csv`, `samplers.csv` and `annotators.csv`.
         Overrides the config file's key.
-    similarity, generators, annotators : str, optional
+    samplers, annotators : str, optional
         CSV files with that input, each with its own header (see the README).
 
     Notes
@@ -140,27 +141,22 @@ def load_inputs(
     Returns
     -------
     Inputs
-        The generator pool and the similarity model (each `None` if not given),
-        the annotators, the runs folder, the seeds from `smiles.csv` (none
-        without one) and each Hub model's version.
+        The samplers, the annotators, the runs folder, the seeds from
+        `seeds.csv` (none without one) and each Hub model's version.
 
     Raises
     ------
     ValueError
-        If annotators, or both similarity and generators, are missing; an input
-        is given twice or malformed; a Hub model has no major version;
-        `smiles.csv` holds no molecule, one RDKit cannot parse, or one molecule
-        twice; or a model is not in the catalog with the label its role needs.
+        If samplers or annotators are missing; an input is given twice or
+        malformed; the input folder holds a file of an earlier version
+        (`OLD_FILES`); a Hub model has no major version; `seeds.csv` holds no
+        molecule, one RDKit cannot parse, or one molecule twice; or a model is
+        not in the catalog with the label its role needs.
     """
-    files = {
-        "similarity": similarity,
-        "generators": generators,
-        "annotators": annotators,
-    }
-    loaded = _load(INPUT_NAMES, config, path_to_models, files)
+    files = {"samplers": samplers, "annotators": annotators}
+    loaded = _load(INPUT_NAMES, config, path_to_input, files)
     return Inputs(
-        generators=loaded["generators"],
-        similarity=loaded["similarity"],
+        samplers=loaded["samplers"],
         annotators=loaded["annotators"],
         runs_dir=loaded["runs_dir"],
         seeds=loaded["seeds"],
@@ -170,7 +166,7 @@ def load_inputs(
 
 def load_annotators(
     config: str | None = None,
-    path_to_models: str | None = None,
+    path_to_input: str | None = None,
     *,
     annotators: str | None = None,
 ) -> list[AnnotatorSpec]:
@@ -185,31 +181,31 @@ def load_annotators(
     list[AnnotatorSpec]
         One spec per annotator, in file order.
     """
-    loaded = _load(("annotators",), config, path_to_models, {"annotators": annotators})
+    loaded = _load(("annotators",), config, path_to_input, {"annotators": annotators})
     return loaded["annotators"]
 
 
-def load_seeds(config: str | None = None, path_to_models: str | None = None):
+def load_seeds(config: str | None = None, path_to_input: str | None = None):
     """
-    The seeds in `smiles.csv`, found as `load_inputs` finds it.
+    The seeds in `seeds.csv`, found as `load_inputs` finds it.
 
     Parameters
     ----------
-    config, path_to_models : str, optional
+    config, path_to_input : str, optional
         As in `load_inputs`.
 
     Returns
     -------
     tuple[str, ...]
-        The seeds' SMILES in file order; empty when there is no `smiles.csv`.
+        The seeds' SMILES in file order; empty when there is no `seeds.csv`.
 
     Raises
     ------
     ValueError
-        If `smiles.csv` holds no molecule, one RDKit cannot parse, or the same
+        If `seeds.csv` holds no molecule, one RDKit cannot parse, or the same
         molecule twice.
     """
-    return _read_seed(_locations(config, path_to_models))
+    return _read_seed(_locations(config, path_to_input))
 
 
 def load_annotator(source: str, model: str, version: str | None = None):
@@ -300,17 +296,16 @@ def _read_config(path: Path) -> dict:
     for key in PATH_KEYS:
         if key in data and not is_text(data[key]):
             raise ValueError(f"{path}: '{key}' must be a path (text)")
-    for key in ("similarity", "generators"):
-        if key in data and not is_list_of(data[key], dict):
-            raise ValueError(
-                f"{path}: '{key}' must be a list of objects with 'model' and 'version'"
-            )
+    if "samplers" in data and not is_list_of(data["samplers"], dict):
+        raise ValueError(
+            f"{path}: 'samplers' must be a list of objects with 'model' and 'version'"
+        )
     if "annotators" in data and not is_list_of(data["annotators"], dict):
         raise ValueError(f"{path}: 'annotators' must be a list of objects")
     return data
 
 
-#: The columns of similarity.csv and generators.csv.
+#: The columns of samplers.csv.
 MODEL_COLUMNS = ("model", "version")
 
 
@@ -330,16 +325,11 @@ def _unique_models(pairs: list[tuple[str, str | None]], where: str) -> list[tupl
     return pairs
 
 
-def _read_models_csv(path: Path, name: str) -> list[tuple]:
-    """similarity.csv or generators.csv: `model,version`; blank rows are skipped."""
+def _read_samplers_csv(path: Path) -> list[tuple]:
+    """samplers.csv: `model,version`; blank rows are skipped."""
     with open(path, newline="") as f:
         reader = csv.reader(f)
         header = next(reader, None)
-        if [c.strip() for c in header or []] == [name]:
-            raise ValueError(
-                f"{path.name}: the header is now {','.join(MODEL_COLUMNS)}, one row "
-                "per model with its major version (see docs/inputs.md)"
-            )
         check_header(path, header, MODEL_COLUMNS)
         order = [c.strip() for c in header]
         pairs = []
@@ -356,32 +346,29 @@ def _read_models_csv(path: Path, name: str) -> list[tuple]:
     return _unique_models(pairs, path.name)
 
 
-def _inline_models(items, name: str) -> list[tuple]:
+def _inline_samplers(items) -> list[tuple]:
     """A config file's list of {"model": ..., "version": ...} objects."""
-    if not is_list_of(items, dict):
-        raise ValueError(
-            f"config file '{name}': give a list of objects with 'model' and "
-            "'version' (see docs/inputs.md)"
-        )
     for item in items:
         extra = sorted(set(item) - set(MODEL_COLUMNS))
         if extra or not is_text(item.get("model")):
             raise ValueError(
-                f"config file '{name}': each entry needs 'model' (and 'version'), "
+                f"config file 'samplers': each entry needs 'model' (and 'version'), "
                 f"nothing else; got {sorted(item)}"
             )
     return _unique_models(
-        [(item["model"], item.get("version")) for item in items], name
+        [(item["model"], item.get("version")) for item in items], "samplers"
     )
 
 
 def _read_seed_csv(path: Path) -> tuple[str, ...]:
-    """The SMILES of a `smiles.csv`, in order; blank rows are skipped."""
+    """The SMILES of a `seeds.csv`, in order; blank rows are skipped."""
     from rdkit import Chem
+
+    from ..models._smiles import inchikey
 
     with open(path, newline="") as f:
         reader = csv.reader(f)
-        check_header(path, next(reader, None), [SEED_NAME])
+        check_header(path, next(reader, None), [SEED_COLUMN])
         rows = [row for row in reader if any(cell.strip() for cell in row)]
     if not rows:
         raise ValueError(
@@ -402,11 +389,13 @@ def _read_seed_csv(path: Path) -> tuple[str, ...]:
             raise ValueError(
                 f"{path.name} row {number}: RDKit cannot read the SMILES {smiles!r}"
             )
-        same = rows_of.setdefault(Chem.MolToSmiles(mol), [])
+        key = inchikey(smiles) or Chem.MolToSmiles(mol)
+        same = rows_of.setdefault(key, [])
         same.append(number)
         if len(same) > 1:
             raise ValueError(
-                f"{path.name}: rows {same[0]} and {number} are the same molecule"
+                f"{path.name}: rows {same[0]} and {number} are the same molecule "
+                f"({key})"
             )
         seeds.append(smiles)
     return tuple(seeds)
@@ -417,8 +406,8 @@ def _read_annotators_csv(path: Path) -> list[AnnotatorRow]:
         reader = csv.DictReader(f)
         if "version" not in [c.strip() for c in reader.fieldnames or []]:
             raise ValueError(
-                f"{path.name}: the header now needs a version column (a Hub "
-                "model's release tag; empty for rdkit), see docs/inputs.md"
+                f"{path.name}: the header needs a version column (a Hub "
+                "model's major version; empty for rdkit), see docs/inputs.md"
             )
         if "weight" in [c.strip() for c in reader.fieldnames]:
             raise ValueError(f"{path.name}: {NO_WEIGHT}")
@@ -442,7 +431,7 @@ def _find_source(name, flag, data, models_path, read_csv, read_inline, required)
     The contents of one input, from the first place that has it.
 
     In order: its flag; the config file's inline key, or its CSV in the
-    `path_to_models` folder (both is an error); its CSV in the working directory,
+    `path_to_input` folder (both is an error); its CSV in the working directory,
     only when no folder was named. Returns None for an optional input nobody has.
     """
     if flag is not None:
@@ -468,7 +457,7 @@ def _find_source(name, flag, data, models_path, read_csv, read_inline, required)
         raise ValueError(f"{name} is required: write {csv_path}")
     raise ValueError(
         f"{name} is required: pass {name}= a CSV file, add the key '{name}' to the "
-        f"config file, name a folder with {name}.csv in path_to_models=, or have "
+        f"config file, name a folder with {name}.csv in path_to_input=, or have "
         f"{name}.csv in the working directory"
     )
 
@@ -483,7 +472,7 @@ def _annotator_rows(items: list[dict]) -> list[AnnotatorRow]:
 
 
 #: The `Project` attribute that holds each folder, for configs that are project markers.
-_PROJECT_FOLDER = {"path_to_models": "input", "path_to_runs": "runs"}
+_PROJECT_FOLDER = {"path_to_input": "input", "path_to_runs": "runs"}
 
 
 @dataclass(frozen=True)
@@ -496,7 +485,7 @@ class _Locations:
     root: Path | None  # the project root, when the config is a project marker
 
 
-def _locations(config, path_to_models) -> _Locations:
+def _locations(config, path_to_input) -> _Locations:
     """
     Read the config and settle the folders.
 
@@ -530,7 +519,7 @@ def _locations(config, path_to_models) -> _Locations:
             return getattr(project, _PROJECT_FOLDER[key])
         return None
 
-    inputs = folder(path_to_models, "path_to_models")
+    inputs = folder(path_to_input, "path_to_input")
     runs = folder(None, "path_to_runs")
     if root is not None:
         _check_own_folders(root, (inputs, runs))
@@ -541,8 +530,8 @@ def _check_own_folders(root: Path, folders) -> None:
     """
     A project's inputs and results must not be another project's.
 
-    The marker records absolute paths, so a copied project still names the
-    original's folders and would read its inputs and write into its runs.
+    A marker edited to name absolute paths, then copied, would still name the
+    original's folders and read its inputs and write into its runs.
     """
     for path in folders:
         owner = None if path is None else find_project(path)
@@ -556,54 +545,38 @@ def _check_own_folders(root: Path, folders) -> None:
 # --- loading ----------------------------------------------------------------------
 
 
+def _check_old_files(folder: Path) -> None:
+    """Refuse a folder with files of an earlier version, rather than ignore them."""
+    old = [name for name in OLD_FILES if (folder / name).is_file()]
+    if old:
+        now = "; ".join(f"{name} is now {OLD_FILES[name]}" for name in old)
+        raise ValueError(
+            f"{folder} has input files of an earlier chemsampler: {now}. Rename "
+            "them, or move their rows there and delete them (see docs/inputs.md)"
+        )
+
+
 def _read_inputs(names, loc: _Locations, files):
     """Read the named inputs and check them without looking at the Hub or the disk."""
-    if loc.models is not None and not loc.models.is_dir():
-        raise ValueError(f"the input folder {loc.models} does not exist")
+    if loc.models is not None:
+        if not loc.models.is_dir():
+            raise ValueError(f"the input folder {loc.models} does not exist")
+        _check_old_files(loc.models)
 
-    versions, listed_in = {}, {}
-
-    def note_version(model, version, where):
-        if versions.setdefault(model, version) != version:
-            raise ValueError(
-                f"{model} is listed with two versions: {versions[model]} "
-                f"({listed_in[model]}) and {version} ({where})"
-            )
-        listed_in.setdefault(model, where)
-
-    def ids(name):
+    versions = {}
+    samplers = []
+    if "samplers" in names:
         pairs = _find_source(
-            name,
-            files.get(name),
+            "samplers",
+            files.get("samplers"),
             loc.data,
             loc.models,
-            lambda p: _read_models_csv(p, name),
-            lambda items: _inline_models(items, name),
-            required=False,
+            _read_samplers_csv,
+            _inline_samplers,
+            required=True,
         )
-        if pairs is None:
-            return None
-        for model, version in pairs:
-            note_version(model, version, name)
-        return [model for model, _ in pairs]
-
-    generators = similarity = None
-    if "generators" in names:
-        generators = ids("generators")
-    if "similarity" in names:
-        similarity = ids("similarity")
-    if "generators" in names and generators is None and similarity is None:
-        if loc.models is not None:
-            raise ValueError(
-                "give at least one of similarity and generators: write "
-                f"{loc.models / 'similarity.csv'} or {loc.models / 'generators.csv'}"
-            )
-        raise ValueError(
-            "give at least one of similarity and generators: pass similarity= or "
-            "generators= a CSV file, add the key to the config file, name a folder "
-            "with similarity.csv or generators.csv in path_to_models=, or have one "
-            "in the working directory"
-        )
+        versions.update(pairs)
+        samplers = [model for model, _ in pairs]
     rows = _find_source(
         "annotators",
         files.get("annotators"),
@@ -616,12 +589,12 @@ def _read_inputs(names, loc: _Locations, files):
     _check_annotator_rows(rows)
     for row in rows:
         if row.source == "ersilia":
-            note_version(row.model, row.version, "annotators")
-    return generators, similarity, rows, versions
+            versions[row.model] = row.version
+    return samplers, rows, versions
 
 
 def _read_seed(loc: _Locations) -> tuple[str, ...]:
-    """The seeds from `smiles.csv`, or none when there is none."""
+    """The seeds from `seeds.csv`, or none when there is none."""
     # a config file holds no seed, so there is nothing inline to read
     seeds = _find_source(
         SEED_NAME, None, {}, loc.models, _read_seed_csv, None, required=False
@@ -629,71 +602,50 @@ def _read_seed(loc: _Locations) -> tuple[str, ...]:
     return seeds or ()
 
 
-def _load(names, config, path_to_models, files) -> dict:
+def _load(names, config, path_to_input, files) -> dict:
     """Read, validate and build the named inputs: file contents, then the catalog."""
-    loc = _locations(config, path_to_models)
-    generators, similarity, rows, versions = _read_inputs(names, loc, files)
-    seeds = _read_seed(loc) if "generators" in names else ()
+    loc = _locations(config, path_to_input)
+    samplers, rows, versions = _read_inputs(names, loc, files)
+    seeds = _read_seed(loc) if "samplers" in names else ()
 
     validate_models(
-        generators=generators or [],
-        similarity=similarity or [],
+        samplers=samplers,
         annotators=[row.model for row in rows if row.source == "ersilia"],
     )
-    loaded = {
+    return {
         "runs_dir": _as_text(loc.runs),
         "seeds": seeds,
         "versions": versions,
         "annotators": [_to_spec(row) for row in rows],
-        "generators": None,
-        "similarity": [],
+        "samplers": [HubSampler(i, versions[i]) for i in samplers],
     }
-    if generators is not None:
-        loaded["generators"] = GeneratorPool(
-            [HubGenerator(i, versions[i]) for i in generators]
-        )
-    if similarity is not None:
-        loaded["similarity"] = [HubSimilarity(i, versions[i]) for i in similarity]
-    return loaded
 
 
 def plan_fetch(
     config: str | None = None,
-    path_to_models: str | None = None,
+    path_to_input: str | None = None,
     *,
-    similarity: str | None = None,
-    generators: str | None = None,
+    samplers: str | None = None,
     annotators: str | None = None,
 ) -> FetchPlan:
     """
     List the Hub models the inputs need, each at its major version.
 
-    Reads and checks the inputs like `load_inputs` does. Models that appear in
-    several inputs are listed once. The RDKit annotators need nothing fetched.
+    Reads and checks the inputs like `load_inputs` does. The RDKit annotators
+    need nothing fetched.
 
     Raises
     ------
     ValueError
         If the inputs are invalid.
     """
-    loc = _locations(config, path_to_models)
-    files = {
-        "similarity": similarity,
-        "generators": generators,
-        "annotators": annotators,
-    }
-    generators_ids, similarity_ids, rows, versions = _read_inputs(
-        INPUT_NAMES, loc, files
-    )
+    loc = _locations(config, path_to_input)
+    files = {"samplers": samplers, "annotators": annotators}
+    sampler_ids, rows, versions = _read_inputs(INPUT_NAMES, loc, files)
     ersilia_annotators = [row.model for row in rows if row.source == "ersilia"]
-    validate_models(
-        generators=generators_ids or [],
-        similarity=similarity_ids or [],
-        annotators=ersilia_annotators,
-    )
-    wanted = [*(generators_ids or []), *(similarity_ids or []), *ersilia_annotators]
+    validate_models(samplers=sampler_ids, annotators=ersilia_annotators)
     return FetchPlan(
-        model_ids=tuple(dict.fromkeys(wanted)),
+        model_ids=(*sampler_ids, *ersilia_annotators),
         rdkit_annotators=tuple(row.model for row in rows if row.source == "rdkit"),
         versions=versions,
     )

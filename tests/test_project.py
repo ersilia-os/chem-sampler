@@ -14,6 +14,8 @@ from chemsampler.project import (
     find_project,
 )
 
+from .conftest import write_profiles
+
 
 def test_init_creates_only_what_a_project_owns(tmp_path):
     created = create_project(tmp_path / "run")
@@ -21,13 +23,13 @@ def test_init_creates_only_what_a_project_owns(tmp_path):
     root = tmp_path / "run"
     # no .gitignore: a project is not a git repository, what to version is the user's
     assert sorted(p.name for p in root.iterdir()) == [PROJECT_FILE, "input", "runs"]
-    # absolute, so the file shows where everything is
+    # relative, so a copied or moved project keeps working
     assert json.loads((root / PROJECT_FILE).read_text()) == {
-        "path_to_models": str(root / "input"),
-        "path_to_runs": str(root / "runs"),
+        "path_to_input": "input",
+        "path_to_runs": "runs",
     }
-    for name in TEMPLATES:
-        assert (root / "input" / name).is_file()
+    assert sorted(p.name for p in (root / "input").iterdir()) == sorted(TEMPLATES)
+    assert sorted(TEMPLATES) == ["annotators.csv", "samplers.csv", "seeds.csv"]
     assert PROJECT_FILE in created and "input/" in created and "runs/" in created
 
 
@@ -37,31 +39,31 @@ def test_a_project_holds_no_model_folder(tmp_path):
 
     marker = json.loads((tmp_path / PROJECT_FILE).read_text())
 
-    assert sorted(marker) == ["path_to_models", "path_to_runs"]
+    assert sorted(marker) == ["path_to_input", "path_to_runs"]
 
 
 def test_init_is_safe_to_repeat_and_keeps_edited_inputs(tmp_path):
     create_project(tmp_path)
-    (tmp_path / "input" / "generators.csv").write_text("model,version\neos8vud,v1\n")
+    (tmp_path / "input" / "samplers.csv").write_text("model,version\neos8vud,v1\n")
 
     again = create_project(tmp_path)
 
     assert again == []
     assert (
-        tmp_path / "input" / "generators.csv"
+        tmp_path / "input" / "samplers.csv"
     ).read_text() == "model,version\neos8vud,v1\n"
 
 
 def test_init_fills_in_only_what_is_missing(tmp_path):
     create_project(tmp_path)
     (tmp_path / "runs").rmdir()
-    (tmp_path / "input" / "similarity.csv").unlink()
+    (tmp_path / "input" / "samplers.csv").unlink()
 
-    assert sorted(create_project(tmp_path)) == ["input/similarity.csv", "runs/"]
+    assert sorted(create_project(tmp_path)) == ["input/samplers.csv", "runs/"]
 
 
 def test_a_custom_layout_in_the_marker_file_is_respected(tmp_path):
-    (tmp_path / PROJECT_FILE).write_text(json.dumps({"path_to_models": "csvs"}))
+    (tmp_path / PROJECT_FILE).write_text(json.dumps({"path_to_input": "csvs"}))
 
     create_project(tmp_path)
     project = Project.load(tmp_path)
@@ -106,17 +108,12 @@ def test_a_broken_marker_file_is_explained(tmp_path):
 def test_the_templates_are_valid_inputs_for_the_shipped_catalog(tmp_path):
     create_project(tmp_path)
 
-    inputs = load_inputs(path_to_models=str(tmp_path / "input"))
+    inputs = load_inputs(path_to_input=str(tmp_path / "input"))
 
-    assert [s.model_id for s in inputs.similarity] == ["eos1bgt"]
-    assert [g.model_id for g in inputs.generators.generators] == ["eos9p57"]
-    assert [a.annotator_id for a in inputs.annotators] == [
-        "eos9ei3",
-        "mw",
-        "qed",
-        "tanimoto",
-    ]
-    assert load_seeds(path_to_models=str(tmp_path / "input")) == (
+    assert [s.model_id for s in inputs.samplers] == ["eos3pu0", "eos633t"]
+    assert inputs.seeds == ("CC(C)CC1=CC=C(C=C1)C(C)C(=O)O",)
+    assert [a.annotator_id for a in inputs.annotators] == ["eos4zfy", "mw", "qed"]
+    assert load_seeds(path_to_input=str(tmp_path / "input")) == (
         "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O",
     )
 
@@ -173,7 +170,7 @@ def test_init_makes_the_folder_it_is_given(here, flag):
 def test_init_never_writes_into_a_project_that_exists(here, args, name):
     create_project(here / name)
     (here / name / "input" / "annotators.csv").write_text("edited\n")
-    (here / name / "input" / "generators.csv").unlink()
+    (here / name / "input" / "samplers.csv").unlink()
     before = snapshot(here)
 
     result = init(*args)
@@ -202,11 +199,47 @@ def test_any_path_that_exists_counts_as_taken(here, make):
     assert not (here / "nowhere").exists()  # a link is never followed
 
 
-def test_the_old_positional_form_is_refused(here):
+def test_init_takes_the_name_without_a_flag(here):
     result = init("run")
 
-    assert result.exit_code == 2
+    assert result.exit_code == 0, result.output
+    assert (here / "run" / PROJECT_FILE).is_file()
+    assert "dummy" not in result.output
+
+
+def test_init_refuses_two_names(here):
+    result = init("run", "-p", "other")
+
+    assert result.exit_code == 2 and "not both" in result.stderr
     assert list(here.iterdir()) == []
+
+
+def test_init_from_copies_the_inputs_of_another_project(here):
+    create_project(here / "first")
+    source = here / "first" / "input"
+    (source / "seeds.csv").write_text("smiles\nCCO\n")
+    (source / "samplers.csv").unlink()
+    (here / "first" / "runs" / "old").mkdir()
+    before = snapshot(here / "first")
+
+    result = init("second", "--from", "first/input")  # a folder in it does too
+
+    assert result.exit_code == 0, result.output
+    copy = here / "second"
+    assert (copy / "input" / "seeds.csv").read_text() == "smiles\nCCO\n"
+    # what it lacks comes from the examples
+    assert (copy / "input" / "samplers.csv").read_text() == TEMPLATES["samplers.csv"]
+    assert list((copy / "runs").iterdir()) == []  # its inputs, not its results
+    assert snapshot(here / "first") == before
+
+
+def test_init_from_something_else_creates_nothing(here):
+    (here / "plain").mkdir()
+
+    for source in ("plain", "nowhere"):
+        result = init("run", "--from", source)
+        assert result.exit_code == 1 and "not in a project" in result.stderr
+    assert [p.name for p in here.iterdir()] == ["plain"]
 
 
 def test_a_failed_init_leaves_nothing_that_blocks_a_retry(here, monkeypatch):
@@ -264,8 +297,8 @@ def test_init_records_the_project_s_folders(here, store_root):
 
     assert result.exit_code == 0, result.output
     assert json.loads((here / "run" / PROJECT_FILE).read_text()) == {
-        "path_to_models": str(here / "run" / "input"),
-        "path_to_runs": str(here / "run" / "runs"),
+        "path_to_input": "input",
+        "path_to_runs": "runs",
     }
     assert not store_root.exists()  # fetch makes it
 
@@ -275,3 +308,29 @@ def test_init_no_longer_takes_model_folders(here):
 
     assert result.exit_code == 2 and "No such option" in result.output
     assert not (here / "run").exists()
+
+
+def test_a_copied_project_uses_its_own_folders(here, store_root):
+    import shutil
+
+    init("-p", "run")
+    shutil.copytree(here / "run", here / "copy")
+    (here / "copy" / "input" / "seeds.csv").write_text("smiles\nCCO\n")
+
+    assert load_seeds(config=str(here / "copy" / PROJECT_FILE)) == ("CCO",)
+
+
+def test_init_says_to_set_up_a_cluster_when_there_is_none(here, store_root):
+    result = init("-p", "run")
+
+    assert "Before fetch: no cluster profile" in result.output
+    assert "chemsampler config --new" in result.output
+
+
+def test_init_says_nothing_more_with_a_cluster_profile(here, store_root):
+    write_profiles(store_root, {"lab": {}})
+
+    result = init("-p", "run")
+
+    assert result.exit_code == 0, result.output
+    assert "Before fetch" not in result.output

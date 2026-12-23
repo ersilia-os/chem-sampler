@@ -1,11 +1,19 @@
+import dataclasses
 import os
 import signal
 import sys
 
 import click
 
+from ...settings import Settings
 from ..create_cli import chemsampler_cli
-from ..options import LOCAL_WARNING, mode_options, project_option, resolve_mode
+from ..options import (
+    LOCAL_WARNING,
+    check_smiles,
+    mode_options,
+    project_option,
+    resolve_mode,
+)
 
 
 def _chemsampler_version() -> str:
@@ -22,47 +30,43 @@ def _stop_on_sigterm(signum, frame):
     raise KeyboardInterrupt
 
 
-def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
+def execute(inputs, record: dict, run_dir, input_dir=None, opening=None) -> None:
     """
     Run, or continue, the run in `run_dir`, then report and exit as `run` does.
 
-    Each seed is climbed in turn, in its own folder (`runs.seed_folders`). Every
-    round's table is saved as soon as it is made, and rounds already saved are
-    read back instead of run again (see `hill_climb`'s `checkpoint`), so a seed
-    that finished is only read. A stop or a failure saves the current seed's
-    finished rounds and leaves the later seeds for `resume`. `input_dir` is given
-    for a new run: the folder is made, with a copy of the inputs, once the
-    cluster (if any) has been checked.
+    Every round's table is saved as soon as it is made, and rounds already saved
+    are read back instead of run again (see `search`'s `checkpoint`).
+    `input_dir` is given for a new run: the folder is made, with a copy of the
+    inputs, once the cluster (if any) has been checked. `opening` is what to say
+    once the run is sure to start.
     """
     import contextlib
     import time
 
-    import pandas as pd
-
     from ... import execution, runs
     from ...hub.sif import find_images
-    from ...optimize import hill_climb, write_results
+    from ...search import search, write_result
 
     options = record["run"]
     hpc = options["hpc"]
-    name = os.path.basename(run_dir)
+    name = options.get("id") or os.path.basename(run_dir)
     start_time = time.time()
     try:
         cluster, job_alive = contextlib.nullcontext(), None
         if hpc is None:
+            click.secho(LOCAL_WARNING, fg="yellow")
             images = find_images(
                 inputs.versions, execution.LocalExecutor().images(), FETCH_HERE
             )
         else:
             from ...hpc import prepare
 
-            cluster = prepare(hpc, inputs, run_dir)  # checks first, submits nothing
+            # checks first, submits nothing
+            cluster = prepare(hpc, inputs, run_dir, options["project"])
+            cluster.max_wait = options.get("max_wait", cluster.max_wait)
             images = cluster.images
             job_alive = cluster.job_alive
-            click.echo(
-                f"Running every model on the cluster of profile {hpc!r}; jobs are "
-                "checked every 10 s (every 60 s once a step passes 5 min)."
-            )
+            click.echo(f"Running every model on the cluster of profile {hpc!r}.")
         _note_images(record, images)
         if input_dir is not None:
             runs.start(run_dir, input_dir, record)
@@ -74,47 +78,40 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
         click.secho("\nInterrupted before the first round.", fg="yellow")
         sys.exit(0)
 
+    if opening:
+        click.echo(opening)
+    click.echo(f"Results, saved after every round: {run_dir}")
     runs.set_status(run_dir, record, "running")
     seeds = options["seeds"]
-    folders = runs.seed_folders(run_dir, len(seeds))
-    summaries = []
-    folder = folders[0]
     previous = signal.signal(signal.SIGTERM, _stop_on_sigterm)
     try:
-        for k, (seed, folder) in enumerate(zip(seeds, folders), start=1):
-            if len(seeds) > 1:
-                click.echo(f"Seed {k} of {len(seeds)}: {seed} ({folder.name}/)")
-            # each seed's jobs and jobs.json go in its own folder
-            here = cluster if hpc is None else cluster.for_folder(folder)
-            with here as executor, execution.use(executor):
-                summary, candidates_by_round = hill_climb(
-                    inputs.generators,
-                    inputs.annotators,
-                    similarity=inputs.similarity,
-                    seed_smiles=seed,
-                    n_rounds=options["n_rounds"],
-                    tolerance=options["tolerance"],
-                    checkpoint=folder,
-                )
-            write_results(summary, candidates_by_round, folder)
-            summaries.append(summary)
+        with cluster as executor, execution.use(executor):
+            result = search(
+                inputs.samplers,
+                inputs.annotators,
+                list(seeds.values()),
+                settings=Settings(**{k: options[k] for k in SETTINGS}),
+                checkpoint=run_dir,
+            )
+        write_result(result, run_dir)
         elapsed = time.time() - start_time
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
         # a model that failed midway: the rounds before it are still results
         if hasattr(e, "partial"):
-            write_results(*e.partial, folder)
-            click.secho(f"Finished rounds written to {folder}", fg="yellow")
+            write_result(e.partial, run_dir)
+            click.secho(f"Finished rounds written to {run_dir}", fg="yellow")
         runs.set_status(run_dir, record, "failed")
         runs.release_lock(run_dir)
         click.echo(f"Once fixed, continue it with `chemsampler resume {name}`.")
         sys.exit(1)
     except KeyboardInterrupt as e:
-        click.secho("\nInterrupted! Saving partial results...", fg="yellow")
-        write_results(*getattr(e, "partial", (pd.DataFrame(), {})), folder)
+        click.secho("\nInterrupted!", fg="yellow")
+        if hasattr(e, "partial"):
+            write_result(e.partial, run_dir)
+            click.secho(f"Partial results written to {run_dir}", fg="yellow")
         runs.set_status(run_dir, record, "stopped")
         runs.release_lock(run_dir)
-        click.secho(f"Partial results written to {folder}", fg="yellow")
         click.echo(f"Continue it with `chemsampler resume {name}`.")
         sys.exit(0)
     finally:
@@ -124,7 +121,7 @@ def execute(inputs, record: dict, run_dir, input_dir=None) -> None:
     runs.release_lock(run_dir)
     if hpc is not None:
         cluster.clean_up()  # the jobs' copies on the cluster; this machine keeps all
-    _report(seeds, summaries, folders, elapsed, options["verbose"], run_dir)
+    _report(result, elapsed, run_dir)
 
 
 #: The command that fetches a local run's images.
@@ -153,123 +150,150 @@ def _note_images(record: dict, images: dict) -> None:
     record["images"] = now
 
 
-def _report(seeds, summaries, folders, elapsed: float, verbose: bool, run_dir) -> None:
-    for seed, summary, folder in zip(seeds, summaries, folders):
-        where = f" from {seed} ({folder.name}/)" if len(seeds) > 1 else ""
-        if summary.empty:
-            click.secho(f"No candidates were generated{where}.", fg="yellow")
-            continue
-        # the last round that improved: "better" depends on the primary's
-        # direction, which `is_new_best` already applied (the last row is only
-        # the last round's winner)
-        best = summary[summary["is_new_best"].astype(bool)].iloc[-1]
+def _report(result, elapsed: float, run_dir) -> None:
+    if result.best is None:
+        click.secho("No compound is better than the inputs.", fg="yellow")
+    else:
+        best = result.best
         click.secho(
-            f"Best candidate{where}: {best['smiles']} (round {best['round']}, "
-            f"score={best['score']})",
+            f"Best compound: {best['smiles']} (score {best['score']:.4g}, round "
+            f"{best['round']}, from {best['seed']} by {best['source']}; input "
+            f"{best['input']})",
             fg="green",
         )
-        if not verbose:
-            click.secho("Each round's winner:", fg="cyan")
-            for _, row in summary.iterrows():
-                mark = "  (new best)" if bool(row["is_new_best"]) else ""
-                click.secho(
-                    f"  Round {int(row['round'])}: {row['score']:.4g}{mark}", fg="cyan"
-                )
-    if not verbose:
-        click.secho(f"Total runtime: {elapsed / 60:.1f} min", fg="cyan")
+    click.secho(
+        f"The run ended because {result.stopped}, after {elapsed / 60:.1f} min.",
+        fg="cyan",
+    )
     click.secho(f"Results written to {run_dir}", fg="green")
 
 
+#: What each of `Settings`' numbers does, for `run --help`, which also shows
+#: their defaults.
+SETTINGS = {
+    "n_rounds": "Most rounds.",
+    "new_seeds": (
+        "Best compounds so far that become seeds in each round, over all inputs, "
+        "and go to every sampler."
+    ),
+    "max_pairs": (
+        "Most earlier seed-sampler pairs run again in a round, on top of the new ones."
+    ),
+    "top_compounds": "Best compounds of a pair whose mean score rates it.",
+    "max_attempts": (
+        "Most times a pair is run (always 1 with a similarity model, which gives "
+        "the same compounds each time)."
+    ),
+    "max_stale_rounds": (
+        "Rounds in a row without improvement before the run stops; 0 never stops it."
+    ),
+    "tolerance": "How much a round must beat the best score to count as an improvement.",
+}
+
+
+def _search_options(command):
+    """An option for each of `Settings`' numbers, with its default."""
+    for name, text in reversed(SETTINGS.items()):
+        default = getattr(Settings, name)
+        command = click.option(
+            f"--{name.replace('_', '-')}",
+            default=default,
+            show_default=True,
+            type=type(default),
+            help=text,
+        )(command)
+    return command
+
+
 @chemsampler_cli.command(
-    "run", short_help="Generate and score candidates around a seed, over rounds."
+    "run",
+    short_help="Search for better compounds than the seeds, round by round, with the "
+    "project's samplers and annotators.",
 )
 @project_option
 @click.option(
     "--seed-smiles",
     default=None,
-    help="One SMILES to start from (default: the seeds in input/smiles.csv).",
+    help="One SMILES to start from (default: the seeds in input/seeds.csv).",
 )
-@click.option(
-    "--n-rounds",
-    default=5,
-    show_default=True,
-    type=int,
-    help="Most rounds.",
-)
-@click.option(
-    "--tolerance",
-    default=0.0,
-    show_default=True,
-    type=float,
-    help="How much a round must improve on the best to count.",
-)
+@_search_options
 @mode_options
+@click.option(
+    "--max-wait",
+    default=60,
+    show_default=True,
+    type=click.IntRange(min=0),
+    help="Minutes to wait for a cluster that cannot be reached (VPN or ssh down) "
+    "before the run stops; its jobs go on meanwhile.",
+)
 @click.option(
     "--verbose",
     is_flag=True,
     default=False,
-    help="Show every model call, with timestamps.",
+    help="Show every step and model call, with timestamps.",
 )
 def run_cmd(
     path: str | None,
     seed_smiles: str | None,
-    n_rounds: int,
-    tolerance: float,
     hpc: str | None,
     local: bool,
+    max_wait: int,
     verbose: bool,
+    **numbers,
 ) -> None:
-    """Generate and score candidates around each seed, round by round."""
+    """
+    Look for better compounds than the seeds, round by round: each round tries the
+    best ones so far with every sampler, and the best seed-sampler pairs again.
+    """
     from ...config import load_inputs
+    from ...optimize import name_seeds
     from ...project import PROJECT_FILE, Project, locate_project
     from ...utils.logging import logger
 
-    if not verbose:
-        logger.set_quiet_mode(True)
+    logger.set_quiet_mode(not verbose)
 
     try:
+        settings = Settings(**numbers)
         root = locate_project(path)
         inputs = load_inputs(str(root / PROJECT_FILE))
         hpc = resolve_mode(hpc, local)
     except (ValueError, RuntimeError, FileNotFoundError) as e:
         click.secho(str(e), fg="red")
         sys.exit(1)
-    if hpc is None:
-        click.secho(LOCAL_WARNING, fg="yellow")
     seeds = inputs.seeds
     if seed_smiles is not None:
-        from rdkit import Chem
-
-        # RDKit would read "CCO CCN" as CCO, the rest being a name
-        spaced = any(c.isspace() for c in seed_smiles.strip())
-        if spaced or Chem.MolFromSmiles(seed_smiles) is None:
-            click.secho(
-                f"--seed-smiles takes one SMILES; RDKit cannot read {seed_smiles!r} "
-                "as one (put several seeds in input/smiles.csv)",
-                fg="red",
+        try:
+            check_smiles(
+                "--seed-smiles",
+                seed_smiles,
+                " (put several seeds in input/seeds.csv)",
             )
+        except ValueError as e:
+            click.secho(str(e), fg="red")
             sys.exit(1)
         if seeds:
-            click.secho("--seed-smiles given: ignoring input/smiles.csv", fg="yellow")
+            click.secho("--seed-smiles given: ignoring input/seeds.csv", fg="yellow")
         seeds = (seed_smiles,)
     if not seeds:
         click.secho(
-            "give a seed: input/smiles.csv (one SMILES per row) or --seed-smiles",
+            "give a seed: input/seeds.csv (one SMILES per row) or --seed-smiles",
             fg="red",
         )
         sys.exit(1)
+    run_dir, input_dir = inputs.new_run_dir(), Project.load(root).input
     # the models it used and how it was launched: enough to run it again
     record = {
         **inputs.describe(),
         "run": {
+            "id": run_dir.name.rsplit("_", 1)[-1],
+            "project": root.name,  # names its folder on the cluster
             "chemsampler_version": _chemsampler_version(),
-            "seeds": list(seeds),
-            "n_rounds": n_rounds,
-            "tolerance": tolerance,
+            "seeds": name_seeds(seeds),
+            **dataclasses.asdict(settings),
             "hpc": hpc,
+            "max_wait": max_wait,
             "verbose": verbose,
             "status": "running",
         },
     }
-    run_dir, input_dir = inputs.new_run_dir(), Project.load(root).input
     execute(inputs, record, run_dir, input_dir)

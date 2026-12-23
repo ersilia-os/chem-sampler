@@ -3,21 +3,21 @@ import click
 #: The order a user needs the commands in, rather than alphabetical.
 _COMMAND_ORDER = (
     "init",
+    "config",
     "fetch",
     "run",
     "resume",
     "annotate",
     "catalog",
     "remove",
-    "store",
     "suggest",
 )
 
 _EPILOG = """\b
 Typical use:
-  chemsampler init -p my-run && cd my-run
-  (edit input/*.csv; the seeds go in input/smiles.csv)
-  chemsampler fetch          (asks, then downloads the images input/*.csv lists)
+  chemsampler init my-run && cd my-run
+  (edit input/: seeds.csv, samplers.csv and annotators.csv)
+  chemsampler fetch          (downloads the models that input/*.csv lists)
   chemsampler run"""
 
 
@@ -46,12 +46,12 @@ def create_cli() -> click.Group:
     from .commands import (  # noqa: F401
         annotate,
         catalog,
+        config,
         fetch,
         init,
         remove,
         resume,
         run,
-        store,
         suggest,
     )
 

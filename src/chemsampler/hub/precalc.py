@@ -281,6 +281,15 @@ def require_annotator(model: str) -> "CatalogEntry":
     return entry
 
 
+def _hush_isaura() -> None:
+    """Hide isaura's own log lines: what the user needs to know is said here."""
+    try:
+        from loguru import logger
+    except ImportError:
+        return
+    logger.disable("isaura")
+
+
 def open_isaura(model: str, version: str, bucket: str = BUCKET) -> tuple:
     """
     Connect to isaura's cloud store and find the files of one model version.
@@ -324,6 +333,7 @@ def open_isaura(model: str, version: str, bucket: str = BUCKET) -> tuple:
     if not (access and secret):
         raise PrecalcError("no cloud keys for isaura; run `isaura configure --remote`")
 
+    _hush_isaura()
     # isaura reports its own problems on stdout, which has to stay a clean CSV
     with contextlib.redirect_stdout(sys.stderr):
         try:

@@ -6,7 +6,6 @@ Switching project is `cd`.
 """
 
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,25 +17,25 @@ PROJECT_FILE = "chemsampler.json"
 
 #: The folders a project owns, and the key that can move each one. A marker that
 #: leaves a key out gets the folder of this name inside the project.
-FOLDER_KEYS = {"path_to_models": "input", "path_to_runs": "runs"}
+FOLDER_KEYS = {"path_to_input": "input", "path_to_runs": "runs"}
 
 #: Keys of chemsampler 0.1, when models ran from clones and conda environments.
 OLD_KEYS = ("path_to_model_repositories", "path_to_envs")
 
-#: A first set of inputs: one similarity model, one generator, a Hub annotator
-#: with RDKit guard-rails (each Hub model at its major version), and ibuprofen
-#: as the seed (PubChem CID 3672, InChIKey HEFNNWSXXWATRW-UHFFFAOYSA-N).
+#: A first set of inputs: ibuprofen to start from (PubChem CID 3672, InChIKey
+#: HEFNNWSXXWATRW-UHFFFAOYSA-N), two samplers (a library of purchasable compounds
+#: and a scaffold-based generator) and an antimalarial score with RDKit guard-rails,
+#: each Hub model at its major version. The score has no natural threshold, so the
+#: primary has no cutoff.
 TEMPLATES = {
-    "similarity.csv": "model,version\neos1bgt,v1\n",
-    "generators.csv": "model,version\neos9p57,v1\n",
+    "seeds.csv": "smiles\nCC(C)CC1=CC=C(C=C1)C(C)C(=O)O\n",
+    "samplers.csv": "model,version\neos3pu0,v1\neos633t,v1\n",
     "annotators.csv": (
         "source,model,version,cutoff,direction,priority\n"
-        "ersilia,eos9ei3,v1,1,lower,primary\n"
+        "ersilia,eos4zfy,v1,,higher,primary\n"
         "rdkit,mw,,200-600,range,guard-rail\n"
-        "rdkit,qed,,0.5,higher,guard-rail\n"
-        "rdkit,tanimoto,,0.4,higher,guard-rail\n"
+        "rdkit,qed,,0.4,higher,guard-rail\n"
     ),
-    "smiles.csv": "smiles\nCC(C)CC1=CC=C(C=C1)C(C)C(=O)O\n",
 }
 
 
@@ -72,7 +71,7 @@ class Project:
 
         return cls(
             root=root,
-            input=folder("path_to_models", FOLDER_KEYS["path_to_models"]),
+            input=folder("path_to_input", FOLDER_KEYS["path_to_input"]),
             runs=folder("path_to_runs", FOLDER_KEYS["path_to_runs"]),
         )
 
@@ -119,12 +118,12 @@ def locate_project(path=None) -> Path:
     )
 
 
-def create_project(root) -> list[str]:
+def create_project(root, source=None) -> list[str]:
     """
     Create a project in `root`, adding whatever is missing and changing nothing else.
 
-    Writes the marker file, with every path absolute so it shows where everything
-    is; the two folders it owns and a template of each input CSV. Anything that
+    Writes the marker file, with its folders relative to it so a copied or moved
+    project keeps working; the two folders it owns and a template of each input CSV. Anything that
     already exists, including inputs the user has edited, is left untouched, so
     running it again is safe.
 
@@ -132,13 +131,27 @@ def create_project(root) -> list[str]:
     ----------
     root : str or Path
         The project folder.
+    source : str or Path, optional
+        Another project, or a folder in it, whose input CSVs are copied instead of
+        the templates. One it does not have gets its template.
 
     Returns
     -------
     list[str]
         What was created, as paths relative to `root` (empty if all was there).
+
+    Raises
+    ------
+    ValueError
+        If `source` is not in a project.
     """
     root = Path(root)
+    texts = dict(TEMPLATES)
+    if source is not None:
+        copied = Project.load(locate_project(source)).input
+        for name in texts:
+            if (copied / name).is_file():
+                texts[name] = (copied / name).read_text()
     created = []
 
     def write_if_absent(path: Path, text: str):
@@ -146,9 +159,7 @@ def create_project(root) -> list[str]:
             path.write_text(text)
             created.append(str(path.relative_to(root)))
 
-    # abspath, not resolve: the paths should read as the user named them
-    here = Path(os.path.abspath(root))
-    marker = {key: str(here / name) for key, name in FOLDER_KEYS.items()}
+    marker = dict(FOLDER_KEYS)
     root.mkdir(parents=True, exist_ok=True)
     write_if_absent(root / PROJECT_FILE, json.dumps(marker, indent=2) + "\n")
     project = Project.load(root)
@@ -156,6 +167,6 @@ def create_project(root) -> list[str]:
         if not folder.exists():
             folder.mkdir(parents=True)
             created.append(f"{folder.relative_to(root)}/")
-    for name, text in TEMPLATES.items():
+    for name, text in texts.items():
         write_if_absent(project.input / name, text)
     return created

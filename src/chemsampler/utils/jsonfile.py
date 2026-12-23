@@ -1,4 +1,4 @@
-"""Reading the small JSON settings files: a project's, a config file, `hpc.json`."""
+"""Reading the small JSON settings files: a project's, a config file, `config.json`."""
 
 import json
 from pathlib import Path

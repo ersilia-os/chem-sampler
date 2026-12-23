@@ -60,7 +60,10 @@ def _show_table(result, pool, entry, model, version, column, direction) -> None:
 
 
 @chemsampler_cli.command(
-    "suggest", short_help="Top-N compounds from isaura precalculations (developers)."
+    "suggest",
+    hidden=True,  # it needs access to Ersilia's precalculations
+    short_help="(Developers) best compounds for a model, from Ersilia's "
+    "precalculated scores.",
 )
 @click.option(
     "--model", required=True, help="Ersilia annotation model id, e.g. eos4zfy."
@@ -87,7 +90,10 @@ def _show_table(result, pool, entry, model, version, column, direction) -> None:
 def suggest_cmd(
     model: str, version: str, column: str, direction: str, top: int
 ) -> None:
-    """Developer tool: top compounds by one model column, from isaura (chemsampler[isaura])."""
+    """
+    (Developers) best compounds for a model, from Ersilia's precalculated scores. It
+    needs `pip install chemsampler[isaura]` and access to isaura's server.
+    """
     from ...hub.precalc import (
         PrecalcError,
         open_isaura,

@@ -1,5 +1,6 @@
 import dataclasses
 import json
+import os
 import signal
 import subprocess
 import threading
@@ -10,7 +11,7 @@ import pandas as pd
 import pytest
 from click.testing import CliRunner
 
-from chemsampler import config
+from chemsampler import config, runs
 from chemsampler.cli import cli
 from chemsampler.cli.options import resolve_mode
 from chemsampler.hpc import executor as executor_module
@@ -24,20 +25,23 @@ from chemsampler.hpc.slurm import (
     Cluster,
     ClusterImages,
     JobState,
-    freest,
+    Unreachable,
     parse_states,
     sbatch_argv,
 )
 
-from .conftest import make_image, make_project
+from .conftest import make_image, make_project, write_profiles
 
 # --- fake models that a "node" (bash) can run -----------------------------------------
 
-#: run.sh bodies: generator and similarity write fixed neighbours; the annotator
-#: scores each SMILES by its length, so values are easy to predict.
+#: run.sh bodies: the samplers lengthen the molecule they get (CCO: CCON, CCOC and
+#: CCOCC); the annotator scores each SMILES by its length, so values are easy to
+#: predict.
 RUN_SH = {
-    "eos9taz": "printf 'smi_0,smi_1\\nCCN,CCC\\n' > \"$3\"\n",
-    "eos8nyg": "printf 'smi_00\\nCCCl\\n' > \"$3\"\n",
+    "eos9taz": (
+        'awk -F, \'NR==1{print "smi_0,smi_1"} NR>1{print $1"N,"$1"C"}\' "$2" > "$3"\n'
+    ),
+    "eos8nyg": 'awk -F, \'NR==1{print "smi_00"} NR>1{print $1"CC"}\' "$2" > "$3"\n',
     "eos4zfy": (
         'awk -F, \'NR==1{print "smiles,score"} NR>1{print $1","length($1)}\' '
         '"$2" > "$3"\n'
@@ -69,7 +73,6 @@ def project(tmp_path, store_root, monkeypatch):
     _fake_models(store_root)
     root = tmp_path / "proj"
     make_project(root)
-    (root / "input" / "generators.csv").write_text("model,version\neos9taz,v1\n")
     (root / "input" / "annotators.csv").write_text(ANNOTATORS)
     profiles = {
         "test": {
@@ -78,7 +81,7 @@ def project(tmp_path, store_root, monkeypatch):
             "work": str(tmp_path / "cluster" / "work"),
         }
     }
-    (store_root / "hpc.json").write_text(json.dumps(profiles))
+    write_profiles(store_root, profiles)
     monkeypatch.setattr(executor_module, "_FAST_CHECK_SECONDS", 0.01)
     monkeypatch.setattr(executor_module, "_SLOW_CHECK_SECONDS", 0.01)
     return root
@@ -98,16 +101,16 @@ class FakeCluster(Cluster):
         self.cancelled, self.preflights, self.problems = [], [], []
         self.hold = lambda folder: False
         self.queued = set()  # job ids that stay pending until cancelled
-        self.picks = []
+        self.listings = 0
         self.on_check = None
 
     def __call__(self, profile):  # used in place of the Cluster class
         self.profile = dataclasses.replace(profile, ssh=None)
         return self
 
-    def pick_node(self, nodes):
-        self.picks.append(tuple(nodes))
-        return nodes[-1]
+    def other_nodes(self):
+        self.listings += 1
+        return ["node-x", "node-y"]
 
     def submit(self, argvs):
         ids = []
@@ -168,14 +171,40 @@ def cluster(monkeypatch):
 
 
 def _run(root, *args):
+    """Two rounds: round 2 runs its one new seed (s1, CCOCC) with both samplers."""
+    options = ["--n-rounds", "2", "--new-seeds", "1", "--max-pairs", "0", *args]
     return CliRunner().invoke(
-        cli,
-        ["run", "-p", str(root), "--seed-smiles", "CCO"] + ["--n-rounds", "2", *args],
+        cli, ["run", "-p", str(root), "--seed-smiles", "CCO", *options]
     )
 
 
+def _same_tables(here, there):
+    """Two runs' tables are the same, to the last digit (but for times)."""
+    names = sorted(p.name for p in here.glob("*.csv"))
+    assert names == sorted(p.name for p in there.glob("*.csv")) == TABLES
+    for name in names:
+        one, other = (
+            pd.read_csv(folder / name, float_precision="round_trip").drop(
+                columns="seconds", errors="ignore"
+            )
+            for folder in (here, there)
+        )
+        pd.testing.assert_frame_equal(one, other, check_exact=True)
+
+
+TABLES = [
+    "compounds.csv",
+    "pairs.csv",
+    "round0.csv",
+    "round1.csv",
+    "round2.csv",
+    "seeds.csv",
+    "summary.csv",
+]
+
+
 def _runs(root):
-    return sorted((root / "runs").iterdir())
+    return runs.list_runs(root / "runs")
 
 
 # --- a whole run on the "cluster" --------------------------------------------------------
@@ -188,14 +217,7 @@ def test_a_run_on_the_cluster_gives_the_same_tables_as_a_local_run(project, clus
     assert local.exit_code == 0, local.output
     assert on_cluster.exit_code == 0, on_cluster.output
     here, there = _runs(project)
-    names = sorted(p.name for p in (here / "seed1").glob("*.csv"))
-    assert names == ["round0.csv", "round1.csv", "round2.csv", "summary.csv"]
-    for name in names:  # every value equal, RDKit's qed included
-        pd.testing.assert_frame_equal(
-            pd.read_csv(here / "seed1" / name, float_precision="round_trip"),
-            pd.read_csv(there / "seed1" / name, float_precision="round_trip"),
-            check_exact=True,
-        )
+    _same_tables(here, there)  # RDKit's qed included
     assert json.loads((there / "inputs.json").read_text())["run"]["hpc"] == "test"
 
 
@@ -206,13 +228,13 @@ def test_each_step_of_a_round_is_one_wave_of_jobs_recorded_in_jobs_json(
 
     assert result.exit_code == 0, result.output
     [run] = _runs(project)
-    record = json.loads((run / "seed1" / "jobs.json").read_text())
+    record = json.loads((run / "jobs.json").read_text())
     assert record["profile"] == "test"
     waves = {}
     for job in record["jobs"]:
         waves.setdefault(job["stage"], set()).add(job["model"])
         assert job["state"] == "COMPLETED" and job["node"] == "node-a"
-        assert (run / "seed1" / job["folder"] / "job.sh").is_file()
+        assert (run / job["folder"] / "job.sh").is_file()
     assert waves == {  # qed is scored here, never as a job
         "Round 0 · annotation": {"eos4zfy"},
         "Round 1 · sampling": {"eos9taz", "eos8nyg"},
@@ -222,11 +244,11 @@ def test_each_step_of_a_round_is_one_wave_of_jobs_recorded_in_jobs_json(
     }
     assert "Round 1 · sampling: 2 job(s) done" in result.output
     for argv in cluster.argvs:  # only where the profile allows
-        assert "--partition=fake" in argv and "--nodelist=node-b" in argv
+        assert "--partition=fake" in argv and "--exclude=node-x,node-y" in argv
 
 
-def test_each_seed_s_jobs_and_jobs_json_are_in_its_own_folder(project, cluster):
-    (project / "input" / "smiles.csv").write_text("smiles\nCCO\nCCCO\n")
+def test_a_job_is_one_seed_and_one_model(project, cluster):
+    (project / "input" / "seeds.csv").write_text("smiles\nCCO\nCCCO\n")
 
     result = CliRunner().invoke(
         cli, ["run", "-p", str(project), "--n-rounds", "1", "--hpc", "test"]
@@ -234,12 +256,25 @@ def test_each_seed_s_jobs_and_jobs_json_are_in_its_own_folder(project, cluster):
 
     assert result.exit_code == 0, result.output
     [run] = _runs(project)
-    for seed in ("seed1", "seed2"):
-        record = json.loads((run / seed / "jobs.json").read_text())
-        assert len(record["jobs"]) == 4  # 1 Hub annotator, then 2 samplers + 1
-        assert all((run / seed / job["folder"]).is_dir() for job in record["jobs"])
-    assert not (run / "jobs").exists() and not (run / "jobs.json").exists()
-    assert len(cluster.argvs) == 8
+    jobs = json.loads((run / "jobs.json").read_text())["jobs"]
+    by_step = {}
+    for job in jobs:
+        by_step.setdefault(job["stage"], []).append((job["seed"], job["model"]))
+    assert {step: sorted(pairs) for step, pairs in by_step.items()} == {
+        "Round 0 · annotation": [("s0", "eos4zfy"), ("s1", "eos4zfy")],
+        "Round 1 · sampling": [
+            ("s0", "eos8nyg"),
+            ("s0", "eos9taz"),
+            ("s1", "eos8nyg"),
+            ("s1", "eos9taz"),
+        ],
+        "Round 1 · annotation": [("s0", "eos4zfy"), ("s1", "eos4zfy")],
+    }
+    for job in jobs:
+        assert Path(job["folder"]).name == f"{job['seed']}-{job['model']}"
+        if "sampling" in job["stage"]:  # one compound a job
+            rows = (run / job["folder"] / "input.csv").read_text().split()
+            assert rows == ["smiles", {"s0": "CCO", "s1": "CCCO"}[job["seed"]]]
 
 
 def test_the_models_of_a_step_wait_on_the_cluster_together(project, cluster):
@@ -265,29 +300,101 @@ def test_the_models_of_a_step_wait_on_the_cluster_together(project, cluster):
     assert result.exit_code == 0, result.output
 
 
-def test_a_failed_job_stops_the_run_cancels_the_rest_and_keeps_finished_rounds(
-    project, cluster, store_root
+def test_annotate_scores_the_seeds_on_the_cluster_and_leaves_nothing(
+    project, cluster, monkeypatch, tmp_path
 ):
-    fail_twice = (
-        'n=$(cat "$1/count" 2>/dev/null || echo 0); echo $((n+1)) > "$1/count"\n'
-        '[ "$n" -ge 1 ] && { echo "boom: out of memory" >&2; exit 1; }\n'
-    )
-    _run_sh(store_root, "eos9taz").write_text(fail_twice + RUN_SH["eos9taz"])
-    cluster.hold = lambda f: "round2" in str(f) and f.name == "eos8nyg"
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    (project / "input" / "seeds.csv").write_text("smiles\nCCO\nCCCO\n")
+    command = ["annotate", "-p", str(project), "--hpc", "test"]
 
-    result = _run(project, "--hpc", "test")
+    result = CliRunner().invoke(cli, command)
+
+    assert result.exit_code == 0, result.output
+    assert "eos4zfy" in result.output and "CCCO" in result.output
+    [argv] = cluster.argvs  # both seeds in one job; qed is computed here
+    assert "--partition=fake" in argv and "--exclude=node-x,node-y" in argv
+    assert not list((tmp_path / "tmp").iterdir())
+    assert not [p for p in (tmp_path / "cluster").rglob("*") if p.is_file()]
+
+
+def test_annotate_keeps_the_files_of_a_failed_job(
+    project, cluster, store_root, monkeypatch, tmp_path
+):
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    _run_sh(store_root, "eos4zfy").write_text(BOOM)
+    command = ["annotate", "-p", str(project), "--hpc", "test", "--smiles", "CCO"]
+
+    result = CliRunner().invoke(cli, command)
 
     assert result.exit_code == 1
-    assert "eos9taz: Slurm job" in result.output and "FAILED" in result.output
+    assert "eos4zfy: Slurm job" in result.output and "boom" in result.output
+    [folder] = (tmp_path / "tmp").iterdir()
+    assert list(folder.rglob("slurm.err"))
+
+
+BOOM = '{ echo "boom: out of memory" >&2; exit 1; }\n'
+
+
+def test_a_failed_annotator_job_stops_the_run_cancels_the_rest_and_keeps_rounds(
+    project, cluster, store_root
+):
+    # round 2 scores what s1 and s2 gave, a job each: s1's fails, s2's waits
+    _run_sh(store_root, "eos4zfy").write_text(
+        f'grep -q CCCCOCC "$2" && {BOOM}{RUN_SH["eos4zfy"]}'
+    )
+    cluster.hold = lambda f: "round2" in str(f) and f.name == "s2-eos4zfy"
+
+    result = _run(project, "--hpc", "test", "--new-seeds", "2")
+
+    assert result.exit_code == 1
+    assert "eos4zfy on s1: Slurm job" in result.output and "FAILED" in result.output
     assert "slurm.err" in result.output and "boom: out of memory" in result.output
     [held] = [i for i, f in cluster.folders.items() if cluster.hold(f)]
     assert cluster.cancelled == [held]
     assert "Cancelled 1 job(s) still on the cluster." in result.output
     [run] = _runs(project)
-    assert pd.read_csv(run / "seed1" / "summary.csv")["round"].tolist() == [0, 1]
-    record = json.loads((run / "seed1" / "jobs.json").read_text())
+    assert pd.read_csv(run / "summary.csv")["round"].tolist() == [0, 1]
+    record = json.loads((run / "jobs.json").read_text())
     states = {job["job_id"]: job["state"] for job in record["jobs"]}
     assert states[held] == "CANCELLED"
+
+
+def test_a_failed_sampler_job_is_skipped_and_the_run_goes_on(
+    project, cluster, store_root
+):
+    _run_sh(store_root, "eos9taz").write_text(BOOM)
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 0, result.output
+    output = " ".join(result.output.split())
+    assert "Round 1 · sampling: 1 job(s) done, 1 failed" in output
+    assert "eos9taz on s0 failed and is skipped" in output
+    assert "boom: out of memory" in output
+    assert cluster.cancelled == []
+    [run] = _runs(project)
+    states = pd.read_csv(run / "pairs.csv").groupby("sampler")["state"].unique()
+    assert {k: list(v) for k, v in states.items()} == {
+        "eos8nyg": ["done"],
+        "eos9taz": ["failed"],
+    }
+
+
+def test_a_round_whose_sampler_jobs_all_fail_stops_the_run(
+    project, cluster, store_root
+):
+    for model in ("eos9taz", "eos8nyg"):
+        _run_sh(store_root, model).write_text(BOOM)
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 1
+    assert "every sampler call of round 1 failed" in result.output
+    assert "boom: out of memory" in result.output
+    [run] = _runs(project)
+    assert json.loads((run / "inputs.json").read_text())["run"]["status"] == "failed"
 
 
 def test_ctrl_c_cancels_the_jobs_on_the_cluster_and_keeps_finished_rounds(
@@ -311,8 +418,8 @@ def test_ctrl_c_cancels_the_jobs_on_the_cluster_and_keeps_finished_rounds(
     round2 = sorted(i for i, f in cluster.folders.items() if "round2" in str(f))
     assert round2 and sorted(cluster.cancelled) == round2
     [run] = _runs(project)
-    assert pd.read_csv(run / "seed1" / "summary.csv")["round"].tolist() == [0, 1]
-    record = json.loads((run / "seed1" / "jobs.json").read_text())
+    assert pd.read_csv(run / "summary.csv")["round"].tolist() == [0, 1]
+    record = json.loads((run / "jobs.json").read_text())
     states = {job["job_id"]: job["state"] for job in record["jobs"]}
     assert all(states[i] == "CANCELLED" for i in round2)
 
@@ -322,7 +429,7 @@ def test_ctrl_c_cancels_and_counts_only_the_jobs_slurm_still_runs(
 ):
     pressed, released = [], []
     cluster.hold = lambda f: (
-        "round2" in str(f) and not (released and f.name == "eos9taz")
+        "round2" in str(f) and not (released and f.name == "s1-eos9taz")
     )
 
     def interrupt_then_finish_one(fake, ids):
@@ -343,12 +450,12 @@ def test_ctrl_c_cancels_and_counts_only_the_jobs_slurm_still_runs(
     assert result.exit_code == 0, result.output
     assert "Cancelled 1 job(s) still on the cluster." in result.output
     round2 = {f.name: i for i, f in cluster.folders.items() if "round2" in str(f)}
-    assert cluster.cancelled == [round2["eos8nyg"]]
+    assert cluster.cancelled == [round2["s1-eos8nyg"]]
     [run] = _runs(project)
-    record = json.loads((run / "seed1" / "jobs.json").read_text())
+    record = json.loads((run / "jobs.json").read_text())
     states = {job["job_id"]: job["state"] for job in record["jobs"]}
-    assert states[round2["eos9taz"]] == "COMPLETED"
-    assert states[round2["eos8nyg"]] == "CANCELLED"
+    assert states[round2["s1-eos9taz"]] == "COMPLETED"
+    assert states[round2["s1-eos8nyg"]] == "CANCELLED"
 
 
 def test_ctrl_c_after_every_job_finished_cancels_nothing(project, cluster, monkeypatch):
@@ -414,6 +521,117 @@ def test_checks_that_keep_failing_stop_the_run_after_a_while(
     assert "could not check the jobs: ssh: connection refused" in result.output
 
 
+def _lose_the_cluster(monkeypatch, cluster, during, tries):
+    """The cluster goes away at the first call `during` names, for `tries` tries."""
+    left = {"tries": tries, "away": False}
+    real = {name: getattr(cluster, name) for name in ("call", during)}
+
+    def call(command, data=b""):
+        if left["away"] and command == "true":
+            left["tries"] -= 1
+            left["away"] = left["tries"] > 0
+        if left["away"]:
+            raise Unreachable("ssh: Network is unreachable")
+        return real["call"](command, data)
+
+    def lost(*args):
+        if left["tries"] == tries:
+            left["away"] = True
+        if left["away"]:
+            raise Unreachable("ssh: Network is unreachable")
+        return real[during](*args)
+
+    monkeypatch.setattr(executor_module, "_TRY_AGAIN_SECONDS", 0.01)
+    monkeypatch.setattr(cluster, "call", call)
+    monkeypatch.setattr(cluster, during, lost)
+
+
+@pytest.mark.parametrize("during", ["send", "submit", "states", "receive"])
+def test_a_run_waits_for_a_cluster_that_cannot_be_reached(
+    project, cluster, monkeypatch, during
+):
+    _lose_the_cluster(monkeypatch, cluster, during, tries=3)
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 0, result.output
+    assert result.output.count("The cluster cannot be reached") == 1
+    assert "ssh: Network is unreachable" in result.output
+    assert "The cluster answers again" in result.output
+    [run] = (project / "runs").iterdir()
+    assert sorted(p.name for p in run.glob("*.csv")) == TABLES
+
+
+def test_a_cluster_that_stays_away_stops_the_run(project, cluster, monkeypatch):
+    _lose_the_cluster(monkeypatch, cluster, "states", tries=1_000_000)
+    start = time.monotonic()
+
+    result = _run(project, "--hpc", "test", "--max-wait", "0")
+
+    assert result.exit_code == 1
+    assert "the cluster could not be reached: ssh: Network" in result.output
+    assert "chemsampler resume" in result.output
+    assert time.monotonic() - start < 10
+
+
+def test_ctrl_c_works_while_the_cluster_is_away(project, cluster, monkeypatch):
+    _lose_the_cluster(monkeypatch, cluster, "states", tries=1_000_000)
+    monkeypatch.setattr(executor_module, "_TRY_AGAIN_SECONDS", 30)
+    waiting = cluster.states
+
+    def interrupt(ids):
+        threading.Timer(0.3, os.kill, [os.getpid(), signal.SIGINT]).start()
+        monkeypatch.setattr(cluster, "states", waiting)
+        return waiting(ids)
+
+    monkeypatch.setattr(cluster, "states", interrupt)
+    start = time.monotonic()
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 0, result.output
+    assert "Interrupted!" in result.output and "chemsampler resume" in result.output
+    assert result.output.count("The cluster cannot be reached") == 1
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize("code, lost", [(255, True), (1, False)])
+def test_only_a_failure_of_ssh_itself_means_unreachable(
+    tmp_path, monkeypatch, code, lost
+):
+    ssh = tmp_path / "ssh"
+    ssh.write_text(f"#!/bin/bash\necho no >&2\nexit {code}\n")
+    ssh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+
+    with pytest.raises(RuntimeError, match="on login: no") as failed:
+        Cluster(Profile("c", ssh="login")).call("true")
+
+    assert isinstance(failed.value, Unreachable) is lost
+
+
+def test_progress_updates_in_place_on_a_terminal_and_is_rare_in_a_file(
+    monkeypatch, capsys
+):
+    from chemsampler.utils import progress
+
+    def step():
+        line = progress.Progress()
+        line.show("1 done")
+        line.show("2 done")
+        line.end("all done")
+        progress.say("Round 1: best 1")
+        return capsys.readouterr().out
+
+    assert step() == "all done\nRound 1: best 1\n"
+    monkeypatch.setattr(progress, "EVERY_SECONDS", 0)
+    assert step() == "1 done\n2 done\nall done\nRound 1: best 1\n"
+    monkeypatch.setattr(progress, "live", lambda: True)
+    clear = "\r\x1b[K"
+    assert step() == f"{clear}1 done{clear}2 done{clear}{clear}Round 1: best 1\n"
+
+
 def test_jobs_are_checked_often_early_in_a_step_then_less(tmp_path):
     executor = executor_module.SlurmExecutor(
         Profile("t"), tmp_path, there="/w", cluster=FakeCluster()
@@ -438,7 +656,7 @@ def test_a_job_slurm_does_not_know_counts_as_lost_only_after_ten_minutes(tmp_pat
     assert executor._failure is None
     job.unknown_since -= 2
     executor._update([job], {})
-    assert "Slurm no longer knows job 1000" in executor._failure
+    assert "Slurm no longer knows job 1000" in job.failure
 
 
 def test_a_resumed_cluster_run_cancels_what_a_killed_attempt_left_and_keeps_its_record(
@@ -461,11 +679,11 @@ def test_a_resumed_cluster_run_cancels_what_a_killed_attempt_left_and_keeps_its_
     )
     # ... then killed outright: its round 2 jobs still queued, its lock left
     cluster.cancelled.clear()
-    record = json.loads((run / "seed1" / "jobs.json").read_text())
+    record = json.loads((run / "jobs.json").read_text())
     for job in record["jobs"]:
         if job["job_id"] in round2:
             job["state"] = "PENDING"
-    (run / "seed1" / "jobs.json").write_text(json.dumps(record))
+    (run / "jobs.json").write_text(json.dumps(record))
     cluster.hold, cluster.on_check = (lambda f: False), None
     cluster.queued = set(round2)
 
@@ -475,21 +693,16 @@ def test_a_resumed_cluster_run_cancels_what_a_killed_attempt_left_and_keeps_its_
     assert "Cancelled 2 job(s) an earlier attempt left running." in result.output
     assert sorted(cluster.cancelled) == round2
     first, _ = _runs(project)
-    for name in ("round0.csv", "round1.csv", "round2.csv", "summary.csv"):
-        pd.testing.assert_frame_equal(
-            pd.read_csv(first / "seed1" / name),
-            pd.read_csv(run / "seed1" / name),
-            check_exact=True,
-        )
-    jobs = json.loads((run / "seed1" / "jobs.json").read_text())["jobs"]
+    _same_tables(first, run)
+    jobs = json.loads((run / "jobs.json").read_text())["jobs"]
     assert {job["attempt"] for job in jobs} == {1, 2}
     redone = [job for job in jobs if job["attempt"] == 2]
     assert {job["stage"] for job in redone} == {
         "Round 2 · sampling",
         "Round 2 · annotation",
     }  # rounds 0 and 1 were read back, not sent again
-    stale = run / "seed1" / "jobs" / "stopped" / "attempt1" / "04-round2-sampling"
-    assert stale.is_dir() and (run / "seed1" / "jobs" / "04-round2-sampling").is_dir()
+    stale = run / "jobs" / "stopped" / "attempt1" / "04-round2-sampling"
+    assert stale.is_dir() and (run / "jobs" / "04-round2-sampling").is_dir()
     assert all(
         job["folder"].startswith("jobs/stopped/attempt1/")
         for job in jobs
@@ -502,7 +715,7 @@ def test_jobs_json_lists_a_job_while_it_waits(project, cluster):
     listed = []
 
     def look(fake, ids):
-        path = _runs(project)[0] / "seed1" / "jobs.json"
+        path = _runs(project)[0] / "jobs.json"
         record = json.loads(path.read_text()) if path.exists() else {"jobs": []}
         listed.append(set(ids) <= {job["job_id"] for job in record["jobs"]})
 
@@ -527,6 +740,28 @@ def test_problems_found_before_the_run_are_listed_and_nothing_is_sent(project, c
     assert Path(there).parent == project.parent / "cluster" / "work" / "proj"
 
 
+def test_the_cluster_folder_is_named_after_the_project_and_the_run(
+    project, cluster, tmp_path
+):
+    # results kept outside the project: the folder above runs/ is not its name
+    (project / "chemsampler.json").write_text(
+        json.dumps(
+            {"path_to_input": "input", "path_to_runs": str(tmp_path / "out" / "runs")}
+        )
+    )
+
+    result = _run(project, "--hpc", "test", "--n-rounds", "1")
+
+    assert result.exit_code == 0, result.output
+    [run_dir] = (tmp_path / "out" / "runs").iterdir()
+    [(_, there)] = cluster.preflights
+    assert Path(there) == tmp_path / "cluster" / "work" / "proj" / run_dir.name
+    names = {
+        a.split("=", 1)[1] for argv in cluster.argvs for a in argv if "job-name" in a
+    }
+    assert "s0-9taz" in names and all(n.startswith("s0-") for n in names)
+
+
 def test_a_cluster_run_needs_every_image_in_the_profile_s_folder(
     project, cluster, store_root
 ):
@@ -541,7 +776,7 @@ def test_a_cluster_run_needs_every_image_in_the_profile_s_folder(
 
 
 def test_a_cluster_run_needs_the_profile_s_sif(project, cluster, store_root):
-    (store_root / "hpc.json").write_text(json.dumps(PROFILES))
+    write_profiles(store_root, PROFILES)
 
     result = _run(project, "--hpc", "test")
 
@@ -557,34 +792,57 @@ def test_a_cluster_run_keeps_everything_here_and_cleans_the_cluster_s_copy(
 
     assert result.exit_code == 0, result.output
     [run] = _runs(project)
-    here = run / "seed1" / "jobs" / "02-round1-sampling" / "eos9taz"
+    here = run / "jobs" / "02-round1-sampling" / "s0-eos9taz"
     for name in ("job.sh", "input.csv", "output.csv", "slurm.err"):
         assert (here / name).is_file(), name
     # the jobs ran from the cluster's copy, which is gone once the run finished
-    [there] = [f for f in cluster.folders.values() if f.name == "eos9taz"][:1]
+    [there] = [f for f in cluster.folders.values() if f.name == "s0-eos9taz"][:1]
     assert there == (
         project.parent / "cluster" / "work" / "proj" / run.name / here.relative_to(run)
     )
     assert not (project.parent / "cluster" / "work" / "proj" / run.name).exists()
 
 
-def test_each_step_s_jobs_go_to_one_node(project, cluster):
+def test_the_nodes_to_keep_off_are_asked_at_each_step(project, cluster, monkeypatch):
+    def down_after_the_first():  # Slurm stops answering: the last list still holds
+        cluster.listings += 1
+        if cluster.listings > 1:
+            raise RuntimeError("ssh: connection refused")
+        return ["node-x"]
+
+    monkeypatch.setattr(cluster, "other_nodes", down_after_the_first)
+
     result = _run(project, "--hpc", "test")
 
     assert result.exit_code == 0, result.output
-    steps = 1 + 2 * 2  # the seed's annotation, then sampling and annotation per round
-    assert cluster.picks == [("node-a", "node-b")] * steps
+    # the seed's annotation, then sampling and annotation per round
+    assert cluster.listings == 1 + 2 * 2
     for argv in cluster.argvs:
-        assert [a for a in argv if a.startswith("--nodelist")] == ["--nodelist=node-b"]
+        assert "--exclude=node-x" in argv
+
+
+def test_no_job_goes_out_without_knowing_the_nodes_to_keep_off(
+    project, cluster, monkeypatch
+):
+    def down():
+        raise RuntimeError("ssh: connection refused")
+
+    monkeypatch.setattr(cluster, "other_nodes", down)
+
+    result = _run(project, "--hpc", "test")
+
+    assert result.exit_code == 1
+    assert "connection refused" in result.output
+    assert cluster.argvs == []
 
 
 def test_a_job_runs_its_image_from_the_cluster_s_folder(project, cluster, store_root):
     result = _run(project, "--hpc", "test")
 
     assert result.exit_code == 0, result.output
-    [there] = [f for f in cluster.folders.values() if f.name == "eos9taz"][:1]
+    [there] = [f for f in cluster.folders.values() if f.name == "s0-eos9taz"][:1]
     [run] = _runs(project)
-    job_sh = run / "seed1" / "jobs" / "02-round1-sampling" / "eos9taz" / "job.sh"
+    job_sh = run / "jobs" / "02-round1-sampling" / "s0-eos9taz" / "job.sh"
     line = job_sh.read_text().splitlines()[-2]  # before the rename
     image = store_root / "sif" / "eos9taz_v1.sif"
     assert f"cd {there}" in job_sh.read_text()
@@ -619,12 +877,12 @@ def test_a_tanimoto_annotator_is_scored_here_with_local_values(
 
     assert local.exit_code == 0 and result.exit_code == 0, result.output
     folders = [Path(argv[-1]).parent for argv in cluster.argvs]
-    assert folders and not [f for f in folders if f.name == "tanimoto"]
+    assert folders and not [f for f in folders if "tanimoto" in f.name]
     here, there = _runs(project)
     for name in ("round1.csv", "round2.csv"):
         pd.testing.assert_frame_equal(
-            pd.read_csv(here / "seed1" / name, float_precision="round_trip"),
-            pd.read_csv(there / "seed1" / name, float_precision="round_trip"),
+            pd.read_csv(here / name, float_precision="round_trip"),
+            pd.read_csv(there / name, float_precision="round_trip"),
             check_exact=True,
         )
 
@@ -644,7 +902,7 @@ def test_fetch_on_the_cluster_downloads_each_image_as_a_job(
     there = tmp_path / "cluster-sif"
     work = tmp_path / "cluster" / "work"
     profiles = {"test": {**PROFILES["test"], "sif": str(there), "work": str(work)}}
-    (store_root / "hpc.json").write_text(json.dumps(profiles))
+    write_profiles(store_root, profiles)
     monkeypatch.setattr(sif, "remote", lambda name: sif.Remote(etag="e1", size=3))
 
     def script(model_id, name, folder, size):  # a "download" a fake node can run
@@ -670,11 +928,11 @@ def test_fetch_on_the_cluster_downloads_each_image_as_a_job(
     # the job's folder is kept here; its copy on the cluster is gone
     [kept] = list((store_root / "fetch").iterdir())
     assert (kept / "jobs" / "01-fetch" / "eos9taz" / "output.csv").is_file()
-    assert list((work / "fetch").iterdir()) == []
+    assert list((work / ".fetch").iterdir()) == []
 
 
 def test_fetch_on_the_cluster_needs_a_sif_folder(project, cluster, store_root):
-    (store_root / "hpc.json").write_text(json.dumps(PROFILES))  # no sif
+    write_profiles(store_root, PROFILES)  # no sif
 
     result = CliRunner().invoke(cli, ["fetch", "-p", str(project), "eos9taz@v1", "-f"])
 
@@ -685,9 +943,7 @@ def test_fetch_on_the_cluster_needs_a_sif_folder(project, cluster, store_root):
 # --- profiles ----------------------------------------------------------------------------
 
 
-def _write_profiles(store_root, profiles):
-    store_root.mkdir(parents=True, exist_ok=True)
-    (store_root / "hpc.json").write_text(json.dumps(profiles))
+_write_profiles = write_profiles
 
 
 def test_a_profile_gives_each_model_its_own_resources(store_root):
@@ -712,7 +968,7 @@ def test_a_profile_gives_each_model_its_own_resources(store_root):
 
 
 def test_without_a_profiles_file_it_says_where_to_write_one(store_root):
-    with pytest.raises(ValueError, match=f"write {store_root / 'hpc.json'}"):
+    with pytest.raises(ValueError, match=f"no {store_root / 'config.json'}"):
         load_profile("c")
     with pytest.raises(ValueError, match="or pass --local"):
         resolve_mode(None, local=False)
@@ -812,7 +1068,9 @@ def test_sbatch_asks_for_the_profile_s_nodes_and_the_model_s_resources():
         models={"eos8nyg": {"cpus": 8, "time": "02:00:00"}},
     )
 
-    argv = sbatch_argv(profile, "eos8nyg", "eos8nyg-r1", "/runs/x", "node-b")
+    argv = sbatch_argv(
+        profile, "eos8nyg", "eos8nyg-r1", "/runs/x", ["node-c", "node-d"]
+    )
 
     assert argv[:2] == ["sbatch", "--parsable"] and argv[-1] == "/runs/x/job.sh"
     for expected in [
@@ -824,7 +1082,7 @@ def test_sbatch_asks_for_the_profile_s_nodes_and_the_model_s_resources():
         "--partition=spot",
         "--qos=low",
         "--account=lab",
-        "--nodelist=node-b",
+        "--exclude=node-c,node-d",
         "--mem=4G",
         "--time=02:00:00",
         "--output=/runs/x/slurm.out",
@@ -833,20 +1091,28 @@ def test_sbatch_asks_for_the_profile_s_nodes_and_the_model_s_resources():
         assert expected in argv
     plain = sbatch_argv(Profile("p"), "qed", "qed-r1", "/runs/y")
     flags = [a.split("=")[0] for a in plain]
-    assert not {"--nodelist", "--partition", "--account"} & set(flags)
+    assert not {"--exclude", "--partition", "--account"} & set(flags)
+    assert not any(a.startswith("--nodelist") for a in argv + plain)
 
 
-def test_the_node_with_the_most_idle_cpus_is_chosen():
-    # sinfo -n ... -h -o '%n %C' on IRB: a node per partition it is in
-    text = (
-        "irbccn16 15/41/0/56\nirbccn41 11/53/0/64\nirbccn42 40/24/0/64\n"
-        " 0/0/0/0\nirbccn16 15/41/0/56\n"
-    )
-    nodes = ("irbccn16", "irbccn41", "irbccn42")
+def test_a_profile_s_jobs_keep_off_every_other_node_of_its_partition(monkeypatch):
+    asked = []
 
-    assert freest(text, nodes) == "irbccn41"
-    assert freest("a 0/4/0/4\nb 0/4/0/4\n", ("b", "a")) == "b"  # a tie: first
-    assert freest("", nodes) is None
+    def answer(self, script):  # a node per line, again for each partition it is in
+        asked.append(script.strip())
+        return "node-c\nnode-a\nnode-b\nnode-c\nnode-d\n"
+
+    monkeypatch.setattr(Cluster, "shell", answer)
+
+    def others(*nodes, partition="spot"):
+        return Cluster(Profile("c", partition=partition, nodes=nodes)).other_nodes()
+
+    assert others("node-a", "node-b") == ["node-c", "node-d"]
+    assert asked == ["sinfo -h -N -p spot -o %N"]
+    assert others("node-a", "gone", partition=None) == ["node-b", "node-c", "node-d"]
+    assert others() == [] and len(asked) == 2  # no nodes named: any will do
+    with pytest.raises(RuntimeError, match="none of the nodes gone in partition spot"):
+        others("gone")
 
 
 def test_files_go_to_the_cluster_and_back_as_tar_over_one_call(tmp_path):

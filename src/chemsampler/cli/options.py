@@ -26,6 +26,18 @@ def can_ask() -> bool:
     return sys.stdin.isatty()
 
 
+def check_smiles(option: str, smiles: str, hint: str = "") -> None:
+    """Refuse (ValueError) what is not one SMILES RDKit can read."""
+    from rdkit import Chem
+
+    # RDKit would read "CCO CCN" as CCO, the rest being a name
+    spaced = any(c.isspace() for c in smiles.strip())
+    if spaced or not smiles.strip() or Chem.MolFromSmiles(smiles) is None:
+        raise ValueError(
+            f"{option} takes one SMILES; RDKit cannot read {smiles!r} as one{hint}"
+        )
+
+
 def split_ids(ids) -> list[str]:
     """Ids given with spaces, commas or both, each once, in order."""
     pieces = [piece.strip() for arg in ids for piece in arg.split(",")]
@@ -42,7 +54,7 @@ def confirm(question: str, refusal: str) -> bool:
 def mode_options(command):
     """
     `--hpc NAME` and `--local`, for a command that runs models. Without either,
-    the models run on the cluster `hpc.json` names as default (`resolve_mode`).
+    the models run on the cluster `config.json` names as default (`resolve_mode`).
     """
     command = click.option(
         "--local",
@@ -54,17 +66,17 @@ def mode_options(command):
         "--hpc",
         metavar="NAME",
         default=None,
-        help="Cluster profile from hpc.json (default: its `default`; see docs/hpc.md).",
+        help="Cluster profile from config.json (default: its `default`; see docs/config.md).",
     )(command)
 
 
 @contextlib.contextmanager
-def quiet_logs():
-    """Hide the loaders' progress lines: a listing should print only the listing."""
+def quiet_logs(level: int = logging.WARNING):
+    """Hide the lines logged below `level`: a listing should print only itself."""
     from ..utils.logging import logger
 
     previous = logger.logger.level
-    logger.logger.setLevel(logging.WARNING)
+    logger.logger.setLevel(level)
     try:
         yield
     finally:
@@ -83,7 +95,7 @@ def image_options(command):
         "--hpc",
         metavar="NAME",
         default=None,
-        help="Cluster profile from hpc.json (default: its `default`; see docs/hpc.md).",
+        help="Cluster profile from config.json (default: its `default`; see docs/config.md).",
     )(command)
 
 
@@ -101,7 +113,7 @@ def image_folder(hpc: str | None):
         from .. import store
         from ..hub.sif import ImageFolder
 
-        return ImageFolder(store.home() / "sif")
+        return ImageFolder(store.local_sif())
     from ..hpc.profiles import load_profile
     from ..hpc.slurm import Cluster, ClusterImages
 
@@ -109,7 +121,7 @@ def image_folder(hpc: str | None):
     if profile.sif is None:
         raise ValueError(
             f"profile {hpc!r} has no 'sif': the folder of the models' images, on "
-            "the cluster (see docs/hpc.md)"
+            "the cluster (see docs/config.md)"
         )
     return ClusterImages(Cluster(profile), profile.sif)
 
@@ -143,6 +155,7 @@ def resolve_mode(hpc: str | None, local: bool) -> str | None:
 
 #: Said once when a command runs its models here.
 LOCAL_WARNING = (
-    "--local: every model runs on this machine, one after another; this is slow. "
-    "A cluster profile is recommended (docs/hpc.md)."
+    "--local: every seed and model runs on this machine, one after another, so this "
+    "may be slow. To run them side by side, set up a cluster: start from "
+    "`chemsampler config --new` (docs/config.md)."
 )

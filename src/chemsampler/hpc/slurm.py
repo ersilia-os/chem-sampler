@@ -51,9 +51,12 @@ class JobState:
 
 
 def sbatch_argv(
-    profile: Profile, model_id: str, name: str, folder: str, node: str | None = None
+    profile: Profile, model_id: str, name: str, folder: str, exclude=()
 ) -> list[str]:
-    """The `sbatch` command for one job whose `job.sh` is in `folder` (on the cluster)."""
+    """
+    The `sbatch` command for one job whose `job.sh` is in `folder` (on the
+    cluster), kept off the nodes in `exclude` (see `Cluster.other_nodes`).
+    """
     wants = profile.resources(model_id)
     argv = [
         "sbatch",
@@ -73,29 +76,10 @@ def sbatch_argv(
     for key in ("mem", "time"):
         if wants[key]:
             argv.append(f"--{key}={wants[key]}")
-    if node:
-        argv.append(f"--nodelist={node}")  # one node: a list would ask for all
+    if exclude:  # not --nodelist, which asks for all the nodes it names
+        argv.append(f"--exclude={','.join(exclude)}")
     argv.append(f"{folder}/job.sh")
     return argv
-
-
-def freest(text: str, nodes) -> str | None:
-    """
-    The node with the most idle CPUs in `sinfo -o "%n %C"` output (CPUs as
-    allocated/idle/other/total); a tie goes to the first in `nodes`. None if
-    Slurm lists none of them.
-    """
-    idle = {}
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) != 2 or parts[0] not in nodes:
-            continue
-        counts = parts[1].split("/")
-        if len(counts) == 4 and counts[1].isdigit():
-            idle[parts[0]] = max(idle.get(parts[0], 0), int(counts[1]))
-    if not idle:
-        return None
-    return max(nodes, key=lambda n: (idle.get(n, -1), -list(nodes).index(n)))
 
 
 def parse_states(text: str) -> dict[str, JobState]:
@@ -150,6 +134,10 @@ def _when(value: str) -> str:
     return "" if value in ("Unknown", "None", "") else value
 
 
+class Unreachable(RuntimeError):
+    """The cluster did not answer: ssh failed, not what it was asked to do."""
+
+
 class Cluster:
     """The Slurm commands of one profile, and its files, here or on its login node."""
 
@@ -175,6 +163,8 @@ class Cluster:
             argv = ["bash", "-c", command]
         else:
             argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=30"]
+            # a connection lost midway ends after a minute instead of hanging
+            argv += ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
             argv += [self.profile.ssh, command]
         try:
             with self._sessions:
@@ -185,7 +175,11 @@ class Cluster:
             raise RuntimeError(f"could not reach {self.where}: {e}") from e
         if done.returncode != 0:
             said = (done.stderr or done.stdout).decode(errors="replace").strip()
-            raise RuntimeError(f"on {self.where}: {said[-400:] or 'it failed'}")
+            # 255 is ssh's own failure; a command's is passed on as it is
+            lost = done.returncode == 255 and not self.here
+            raise (Unreachable if lost else RuntimeError)(
+                f"on {self.where}: {said[-400:] or 'it failed'}"
+            )
         return done.stdout
 
     def shell(self, script: str) -> str:
@@ -215,13 +209,28 @@ class Cluster:
     def cancel(self, job_ids: list[str]) -> None:
         self.shell("scancel " + " ".join(shlex.quote(i) for i in job_ids) + "\n")
 
-    def pick_node(self, nodes) -> str | None:
-        """Of `nodes`, the one with the most idle CPUs now (None without nodes)."""
+    def other_nodes(self) -> list[str]:
+        """
+        The nodes of the profile's partition (of the cluster, without one) that
+        are not in its `nodes`: what its jobs must exclude to run only on those.
+
+        Raises
+        ------
+        RuntimeError
+            If Slurm does not list the partition's nodes, or none of `nodes` is
+            one of them. Jobs must not go out then: they could run anywhere.
+        """
+        nodes, partition = self.profile.nodes, self.profile.partition
         if not nodes:
-            return None
-        names = shlex.quote(",".join(nodes))
-        found = freest(self.shell(f"sinfo -n {names} -h -o '%n %C'\n"), nodes)
-        return found or nodes[0]
+            return []
+        of = f" -p {shlex.quote(partition)}" if partition else ""
+        listed = set(self.shell(f"sinfo -h -N{of} -o %N\n").split())
+        if not listed & set(nodes):
+            raise RuntimeError(
+                f"on {self.where}: Slurm lists none of the nodes {', '.join(nodes)}"
+                + (f" in partition {partition}" if partition else "")
+            )
+        return sorted(listed - set(nodes))
 
     def preflight(self, folders=(), make=()) -> list[str]:
         """
@@ -249,11 +258,13 @@ class Cluster:
                 f'format=account 2>/dev/null)" ] '
                 f"|| echo {shlex.quote(f'you have no Slurm account {profile.account}')}"
             )
+        of = f" -p {shlex.quote(profile.partition)}" if profile.partition else ""
+        where = f" in partition {profile.partition}" if profile.partition else ""
         for node in profile.nodes:
             n = shlex.quote(node)
             lines.append(
-                f'[ -n "$(sinfo -h -n {n} -o %N 2>/dev/null)" ] '
-                f"|| echo {shlex.quote(f'no node {node}')}"
+                f'[ -n "$(sinfo -h{of} -n {n} -o %N 2>/dev/null)" ] '
+                f"|| echo {shlex.quote(f'no node {node}{where}')}"
             )
         for folder in folders:
             f = shlex.quote(str(folder))

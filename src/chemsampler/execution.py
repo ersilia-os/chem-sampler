@@ -3,14 +3,18 @@
 By default (`LocalExecutor`) each call runs here, one after another, as it is
 made. `chemsampler.hpc.SlurmExecutor` instead sends every call to a cluster as a
 job: the models of one step of a round (`stage`) are called in parallel through
-`map`, so their jobs run at the same time.
+`map`, so their jobs run at the same time. Each call is about one seed
+(`for_seed`): a job is always one seed and one model.
 """
 
 import contextlib
+import threading
 import time
 from dataclasses import dataclass
 
 import pandas as pd
+
+from .utils import progress
 
 
 @dataclass(frozen=True)
@@ -34,7 +38,7 @@ class LocalExecutor:
         """The folder the images are read from."""
         from . import store
 
-        return self.folder if self.folder is not None else store.home() / "sif"
+        return self.folder if self.folder is not None else store.local_sif()
 
     def map(self, function, items) -> list:
         """`function` applied to each item, in order, one after another."""
@@ -48,8 +52,12 @@ class LocalExecutor:
 
     @contextlib.contextmanager
     def stage(self, label: str):
-        """Name a step of a round; nothing to do when models run here."""
-        yield
+        """Name a step of a round, shown on the terminal while its models run."""
+        progress.Progress().show(f"{label}...")
+        try:
+            yield
+        finally:
+            progress.clear()
 
 
 _LOCAL = LocalExecutor()
@@ -72,6 +80,30 @@ def use(executor):
         yield executor
     finally:
         _current = previous
+
+
+_seed = threading.local()  # each call of a `map` may be in a thread of its own
+
+
+@contextlib.contextmanager
+def for_seed(seed: str):
+    """Say which seed (`s0`) the model calls inside the block are about."""
+    previous, _seed.id = seed_id(), seed
+    try:
+        yield
+    finally:
+        _seed.id = previous
+
+
+def seed_id() -> str | None:
+    """The seed the calls made here are about, if any (see `for_seed`)."""
+    return getattr(_seed, "id", None)
+
+
+def call_name(model_id: str) -> str:
+    """A model call as the log names it: `eos9p57`, or `eos9p57 on s0`."""
+    seed = seed_id()
+    return model_id if seed is None else f"{model_id} on {seed}"
 
 
 def stage(label: str):

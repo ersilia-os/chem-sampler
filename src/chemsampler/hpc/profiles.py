@@ -1,44 +1,46 @@
 """Cluster profiles: how `chemsampler run --hpc NAME` reaches a Slurm cluster.
 
-They live in `hpc.json` in chemsampler's folder (`$CHEMSAMPLER_HOME`, or
-`~/.chemsampler`), a file of the user, never of a project or of chemsampler
-itself, since it names hosts and nodes:
-
-    {
-      "default": "mycluster",
-      "mycluster": {
-        "ssh": "login.example.org",
-        "account": "mylab", "partition": "cpu", "qos": "normal",
-        "nodes": ["node01", "node02"],
-        "cpus": 4, "mem": "8G", "time": "01:00:00",
-        "models": {"eos8nyg": {"mem": "16G"}},
-        "sif": "/home/me/sif",
-        "work": "/home/me/chemsampler-work"
-      }
-    }
+They live under `clusters` in `config.json`, in chemsampler's folder
+(`$CHEMSAMPLER_HOME`, or `~/.chemsampler`): a file of the user, never of a
+project or of chemsampler itself, since it names hosts and nodes. `EXAMPLE` is
+one (`chemsampler config --new` writes it).
 
 `default` names the profile used when a command gets neither `--hpc NAME` nor
 `--local`; a file with a single profile needs none. chemsampler runs here and
 reaches the cluster only through `ssh` (leave it out where Slurm runs here):
 each job's files are copied to a folder of `work` and its results copied back,
 so a project and its results stay on this machine. `sif` and `work` are paths
-on the cluster. Each step of a round sends its jobs to the one of `nodes` with
-the most idle CPUs.
+on the cluster. Each job runs on whichever of `nodes` is free first.
 """
 
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import store
-from ..utils.jsonfile import is_list_of, is_object, is_text, read_object
+from ..utils.jsonfile import is_list_of, is_object, is_text
 
-HPC_FILE = "hpc.json"
-
-#: The top-level key of `hpc.json` that names the profile used by default.
+#: The top-level key of `config.json` that names the profile used by default.
 DEFAULT_KEY = "default"
 
-#: A shipped example to copy and edit.
-EXAMPLE = "docs/hpc.example.json"
+#: A `config.json` to edit (`chemsampler config --new` writes it).
+EXAMPLE = {
+    "default": "mycluster",
+    "clusters": {
+        "mycluster": {
+            "ssh": "login.example.org",
+            "account": "mylab",
+            "partition": "cpu",
+            "qos": "normal",
+            "nodes": ["node01", "node02"],
+            "cpus": 4,
+            "mem": "8G",
+            "time": "01:00:00",
+            "models": {"eos8nyg": {"mem": "16G"}},
+            "sif": "/shared/sif",
+            "work": "/home/me/chemsampler-work",
+        }
+    },
+}
 
 #: What each job asks Slurm for; a profile's `models` can change them per model.
 RESOURCES = ("cpus", "mem", "time")
@@ -65,14 +67,14 @@ OLD_KEYS = {
 
 @dataclass(frozen=True)
 class Profile:
-    """One cluster, as `hpc.json` describes it."""
+    """One cluster, as `config.json` describes it."""
 
     name: str
     ssh: str | None = None
     account: str | None = None
     partition: str | None = None
-    #: The nodes a job may go to: each step of a round asks for the one with the
-    #: most idle CPUs (one node, never a list).
+    #: The nodes a job may go to: it starts on whichever is free first (every other
+    #: node of the partition is excluded). Empty: any node.
     nodes: tuple[str, ...] = ()
     cpus: int = 1
     mem: str | None = None
@@ -91,35 +93,32 @@ class Profile:
         return {key: own.get(key, getattr(self, key)) for key in RESOURCES}
 
 
-def profiles_path() -> Path:
-    """The file with the profiles, in chemsampler's folder."""
-    return store.home() / HPC_FILE
-
-
 def _read_profiles() -> tuple[Path, dict, str | None]:
     """The file, its profiles by name, and the name its `default` key gives."""
-    path = profiles_path()
-    if not path.is_file():
+    path = store.config_path()
+    data = store.read_config()
+    if data is None or not data.get("clusters"):
+        where = path if data is not None else f"no {path}"
         raise ValueError(
-            f"no cluster profile: write {path} (copy {EXAMPLE} from chemsampler "
-            "and see docs/hpc.md), or pass --local to run on this machine (slow)"
+            f'no cluster profile ({where}): add one under "clusters" '
+            "(`chemsampler config --new` writes an example; see docs/config.md), "
+            "or pass --local to run on this machine (slow)"
         )
-    data = read_object(path, expected=" of profiles by name")
-    default = data.pop(DEFAULT_KEY, None)
+    default = data.get(DEFAULT_KEY)
     if default is not None and not _filled(default):
         raise ValueError(f"{path}: '{DEFAULT_KEY}' must name a profile")
-    return path, data, default
+    return path, dict(data["clusters"]), default
 
 
 def default_name() -> str:
     """
     The profile a command uses without `--hpc NAME` or `--local`: the one
-    `hpc.json` names as `default`, or its only profile.
+    `config.json` names as `default`, or its only profile.
 
     Raises
     ------
     ValueError
-        If there is no `hpc.json`, or it has several profiles and no default.
+        If `config.json` has no profile, or several and no default.
     """
     path, data, default = _read_profiles()
     if default is not None:
@@ -138,14 +137,14 @@ def default_name() -> str:
 
 
 def profile_names() -> tuple[list[str], str | None]:
-    """The profiles `hpc.json` defines and its default, for showing them."""
+    """The profiles `config.json` defines and its default, for showing them."""
     _, data, default = _read_profiles()
     return sorted(data), default
 
 
 def load_profile(name: str) -> Profile:
     """
-    Read one profile from `hpc.json` in chemsampler's folder.
+    Read one profile from `config.json` in chemsampler's folder.
 
     Raises
     ------
@@ -156,7 +155,7 @@ def load_profile(name: str) -> Profile:
     if name not in data:
         known = ", ".join(sorted(data)) or "none"
         raise ValueError(f"{path} has no profile {name!r}; it has: {known}")
-    return _parse(name, data[name], f"{path}: profile {name!r}")
+    return _parse(name, data[name], f"{path}: clusters.{name}")
 
 
 def _parse(name: str, data, where: str) -> Profile:
@@ -164,7 +163,7 @@ def _parse(name: str, data, where: str) -> Profile:
         raise ValueError(f"{where} must be a JSON object")
     old = [f"'{key}' ({OLD_KEYS[key]})" for key in sorted(set(data) & set(OLD_KEYS))]
     if old:
-        raise ValueError(f"{where}: remove {', '.join(old)}; see docs/hpc.md")
+        raise ValueError(f"{where}: remove {', '.join(old)}; see docs/config.md")
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
         raise ValueError(f"{where}: unknown key(s) {unknown}; allowed: {list(KEYS)}")

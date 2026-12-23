@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 
 import pandas as pd
 
@@ -10,14 +11,29 @@ from ..utils.logging import logger
 from . import sif
 
 #: Hub models that look up a seed's nearest neighbours in a reference library
-#: instead of generating molecules. Only these can back a `HubSimilarity`, and
-#: `HubGenerator` and `HubAnnotator` refuse them: the Ersilia Reference Library,
-#: COCONUT natural products, the Enamine Hit Locator, Enamine Liquid Stock,
-#: Molport and the Enamine REAL sample. The Hub's other similarity models call
-#: outside services.
+#: instead of generating molecules. Only these can be samplers: the Ersilia
+#: Reference Library, COCONUT natural products, the Enamine Hit Locator, Enamine
+#: Liquid Stock, Molport and the Enamine REAL sample. The Hub's other similarity
+#: models call outside services.
 SIMILARITY_MODEL_IDS = frozenset(
     {"eos8nyg", "eos1bgt", "eos80al", "eos3pu0", "eos9b1c", "eos8698"}
 )
+
+
+class ModelFailed(RuntimeError):
+    """
+    One model call that failed: the model crashed, ran out of time or memory, or
+    left no output. Other calls may still be fine, unlike with the other errors
+    (no image, no cluster).
+    """
+
+
+def read_output(path, what: str) -> pd.DataFrame:
+    """A model's output table, or `ModelFailed` if it is not one."""
+    try:
+        return pd.read_csv(path)
+    except (OSError, ValueError) as e:  # pandas' parsing errors are ValueErrors
+        raise ModelFailed(f"{what}: its output cannot be read: {e}") from e
 
 
 def not_allowed_similarity_message(model_id: str) -> str:
@@ -48,8 +64,12 @@ class HubModel:
     def __init__(self, model_id: str, version: str):
         self.model_id = model_id
         self.version = version
-        #: How long the model itself ran on its last call, in seconds.
-        self.elapsed = None
+        self._last = threading.local()  # one model runs on several seeds at once
+
+    @property
+    def elapsed(self) -> float | None:
+        """How long the model itself ran on this thread's last call, in seconds."""
+        return getattr(self._last, "elapsed", None)
 
     def run(self, smiles_list: list[str]) -> pd.DataFrame:
         """
@@ -69,7 +89,7 @@ class HubModel:
             The model's output table, as written to its output CSV.
         """
         ran = execution.current().run_model(self, smiles_list)
-        self.elapsed = ran.elapsed
+        self._last.elapsed = ran.elapsed
         return ran.table
 
     def image(self, folder) -> tuple[str, dict]:
@@ -105,9 +125,9 @@ class HubModel:
                     argv, check=True, capture_output=True, text=True
                 )
             except subprocess.CalledProcessError as e:
-                raise RuntimeError(
+                raise ModelFailed(
                     f"{self.model_id}: run.sh failed (exit {e.returncode})\n"
                     f"stdout: {e.stdout}\nstderr: {e.stderr}"
                 ) from e
             logger.debug(result.stdout)
-            return pd.read_csv(os.path.join(tmp_dir, "output.csv"))
+            return read_output(os.path.join(tmp_dir, "output.csv"), self.model_id)

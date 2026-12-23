@@ -41,22 +41,36 @@ class Job:
     stage: str  # e.g. "Round 1 · sampling"
     model_id: str  # a Hub model id, or `mw` / `qed` / `tanimoto`
     folder: Path
+    seed: str | None = None  # the seed it is about, `s0` (none for a fetch)
     job_id: str | None = None
     state: JobState | None = None
     #: Since when Slurm has not known the job (just submitted, or lost), if it does not.
     unknown_since: float | None = None
+    #: Why it failed, once it has.
+    failure: str | None = None
 
     @property
     def name(self) -> str:
-        """The Slurm job name, model first (`squeue` shows 8 characters): `eos9p57-r1`."""
-        found = re.search(r"Round (\d+)", self.stage)
-        return self.model_id if found is None else f"{self.model_id}-r{found.group(1)}"
+        """
+        The Slurm job name: the seed's id and the model's without `eos`,
+        `s0-9p57`, short enough for `squeue`'s 8 characters. A job of no seed
+        (fetch) is the model alone: `9p57`.
+        """
+        model = self.model_id.removeprefix("eos")
+        return model if self.seed is None else f"{self.seed}-{model}"
+
+    @property
+    def what(self) -> str:
+        """The job as messages name it: `eos9p57`, or `eos9p57 on s0`."""
+        on = "" if self.seed is None else f" on {self.seed}"
+        return f"{self.model_id}{on}"
 
     def record(self) -> dict:
         """What `jobs.json` keeps about the job."""
         s = self.state
         return {
             "stage": self.stage,
+            "seed": self.seed,
             "model": self.model_id,
             "job_id": self.job_id,
             "state": None if s is None else s.state,
@@ -113,7 +127,7 @@ def write_script_job(job: Job, body: str, there: str) -> None:
     script = (
         f"#!/bin/bash\n# Written by chemsampler: {job.model_id}.\n"
         "set -uo pipefail\n"
-        f"cd {shlex.quote(there)}\n"
+        f"cd {shlex.quote(there)} || exit 1\n"
         "rm -f output.csv output.partial.csv\n"
     )
     _finish_script(job, script + body)

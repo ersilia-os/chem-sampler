@@ -1,178 +1,179 @@
-# chemsampler catalog, built 2026-12-21, ersilia 0.1.62
-role,identifier,title,task,subtask
-generators,eos2401,SAFE-GPT ring-seeded growth,Sampling,Generation
-generators,eos4q1a,CReM mutate-based structure generation,Sampling,Generation
-generators,eos4qda,FasmiFra molecule generator,Sampling,Generation
-generators,eos55vx,CoCoGraph Formula-Preserving Generation,Sampling,Generation
-generators,eos57bx,REINVENT 4 Mol2MolScaffold,Sampling,Generation
-generators,eos5j3l,Ensemble-Conditioned Molecular Design,Sampling,Generation
-generators,eos633t,Scaffold-based generation with MoLeR,Sampling,Generation
-generators,eos694w,REINVENT 4 Mol2MolMediumSimilarity,Sampling,Generation
-generators,eos69e6,Pharmacophore-guided molecular generation,Sampling,Generation
-generators,eos6a1h,CoCoGraph Small-Fragment Inpainting,Sampling,Generation
-generators,eos6ost,REINVENT 4 LibInvent,Sampling,Generation
-generators,eos80sj,ANNalog Scaffold Hopping,Sampling,Generation
-generators,eos84nf,GenMol Superstructure Generation,Sampling,Generation
-generators,eos8fma,STONED analogue generation by SELFIES mutation,Sampling,Generation
-generators,eos8vud,SQUID 3D shape generation,Sampling,Generation
-generators,eos8zvb,PyMolGen Drug-Like Molecule Generation,Sampling,Generation
-generators,eos92m1,TransPharmer Pharmacophore-Informed Molecule Generation,Sampling,Generation
-generators,eos935d,MetaTrans: human drug metabolites,Sampling,Generation
-generators,eos9p57,CReM Growth-Based Structure Generation,Sampling,Generation
-generators,eos9taz,MoLeR scaffold completion with fragment seeds,Sampling,Generation
-similarity,eos1bgt,COCONUT Library Similarity,Sampling,Similarity search
-similarity,eos1d7r,Small World Zinc search,Sampling,Similarity search
-similarity,eos1noy,ChEMBL Molecular Sampler,Sampling,Similarity search
-similarity,eos2a9n,Similarity search in ChEMBL,Sampling,Similarity search
-similarity,eos2hzy,PubChem Molecular Sampler,Sampling,Similarity search
-similarity,eos3e6s,ChEMBL decoy sampler,Sampling,Similarity search
-similarity,eos3kcw,Small World Wuxi search,Sampling,Similarity search
-similarity,eos3pu0,Enamine Liquid Stock Similarity,Sampling,Similarity search
-similarity,eos4b8j,GDBChEMBL similarity search,Sampling,Similarity search
-similarity,eos6ru3,WHALES similarity search on 600k molecules from Q-Mug,Sampling,Similarity search
-similarity,eos80al,Enamine Hit Locator Similarity,Sampling,Similarity search
-similarity,eos8698,Enamine REAL Sample Similarity,Sampling,Similarity search
-similarity,eos8nyg,Ersilia Reference Library Similarity,Sampling,Similarity search
-similarity,eos9b1c,Molport Library Similarity,Sampling,Similarity search
-similarity,eos9c7k,"Similarity search in ChEMBL, DrugBank and UNPD",Sampling,Similarity search
-similarity,eos9ueu,Small World Enamine REAL search,Sampling,Similarity search
-annotators,eos11sm,Resemblance to a curated list of known antibiotics,Annotation,
-annotators,eos12x7,Spacial Score topological indicator of molecular complexity,Annotation,
-annotators,eos157v,Hydration free energy of small molecules in water,Annotation,
-annotators,eos18ie,Antibiotic activity prediction against Staphylococcus aureus,Annotation,
-annotators,eos19mt,Antibiotic classes prediction,Annotation,
-annotators,eos1af5,Coloring molecules for Caco-2 cell permeability,Annotation,
-annotators,eos1amr,Blood-brain barrier penetration,Annotation,
-annotators,eos1lb5,Mycobacterium cell wall penetration,Annotation,
-annotators,eos1n4b,Identifying HDAC3 inhibitors,Annotation,
-annotators,eos1pu1,Cardiotoxicity Classifier,Annotation,
-annotators,eos1soi,Antimicrobial activity against non-growing bacteria,Annotation,
-annotators,eos1vms,Multi-target prediction based on ChEMBL data,Annotation,
-annotators,eos21dr,Antimicrobial activity prediction against Acinetobacter baumannii from public ChEMBL data,Annotation,
-annotators,eos21q7,InterDILI: drug-induced injury prediction,Annotation,
-annotators,eos22io,Human Plasma Protein Binding (PPB) of Compounds,Annotation,
-annotators,eos238c,MeSH therapeutic use based on chemical structure,Annotation,
-annotators,eos24jm,QcrB Inhibition (M. tuberculosis),Annotation,
-annotators,eos2b6f,Microstate pKa values,Annotation,
-annotators,eos2egp,Chelator fragment identification,Annotation,
-annotators,eos2fy6,S2DV HepG2 toxicity,Annotation,
-annotators,eos2hbd,Passive permeability based on simulations,Annotation,
-annotators,eos2l0q,Anti-schistosomiasis activity,Annotation,
-annotators,eos2lqb,Human oral bioavailability prediction,Annotation,
-annotators,eos2mhp,BACE-1 inhibition,Annotation,
-annotators,eos2r5a,Retrosynthetic accessibility score,Annotation,
-annotators,eos2srx,Route-Based Synthesizability Score,Annotation,
-annotators,eos2ta5,Ligand-based prediction of hERG blockade,Annotation,
-annotators,eos2xeq,Antibiotic downselection criteria based on similarity to known antibiotics,Annotation,
-annotators,eos2zmb,Inhibition of HDAC1,Annotation,
-annotators,eos30f3,Prediction of hERG channel blockers with directed message passing neural networks,Annotation,
-annotators,eos30gr,Classification of hERG blockers and nonblockers,Annotation,
-annotators,eos31ve,Human Liver Microsomal Stability,Annotation,
-annotators,eos3804,Inhibition of Acinetobacter baumannii growth,Annotation,
-annotators,eos39dp,Pharmacokinetics Profiler (PhaKinPro),Annotation,
-annotators,eos3b5e,Molecular weight,Annotation,
-annotators,eos3dys,CoADD antimicrobial prediction,Annotation,
-annotators,eos3ev6,CYP3A4 metabolism,Annotation,
-annotators,eos3f8h,Antimicrobial activity prediction from EU OpenScreen data,Annotation,
-annotators,eos3le9,HepG2 Toxicity (MMV Data),Annotation,
-annotators,eos3lyd,Efflux pump avoidance in gram-negative bacteria,Annotation,
-annotators,eos3mk2,BBBP model tested on marine-derived kinase inhibitors,Annotation,
-annotators,eos3ujl,Mtb cell wall permeability,Annotation,
-annotators,eos3wzy,Predict micro-pKa of organic molecules,Annotation,
-annotators,eos3xhm,HADES Oral Drug-Likeness,Annotation,
-annotators,eos3xip,Electronic spectra and excited state energy,Annotation,
-annotators,eos42ez,Human cytotoxicity endpoints,Annotation,
-annotators,eos43at,Coloring molecules for hERG blockade,Annotation,
-annotators,eos43d6,Antimicrobial activity prediction against Mycobacterium tuberculosis from public ChEMBL and PubChem data,Annotation,
-annotators,eos46ev,Mycobacterium tuberculosis inhibitor prediction,Annotation,
-annotators,eos481p,ToxCast toxicity panel,Annotation,
-annotators,eos48ue,Surrogate ADME Multi-Task Predictor,Annotation,
-annotators,eos4an7,Antimicrobial activity prediction against Plasmodium falciparum from public ChEMBL and PubChem data,Annotation,
-annotators,eos4cxk,SARS-CoV-2 Anti viral screening,Annotation,
-annotators,eos4e40,Broad spectrum antibiotic activity,Annotation,
-annotators,eos4f95,Inhibition of Eumycetoma from MycetOS,Annotation,
-annotators,eos4n4d,Weighted Gram-Negative Accumulation Prediction,Annotation,
-annotators,eos4r1g,Penetration in gram-negative bacteria,Annotation,
-annotators,eos4rta,Antimalarial activity (MMV Data),Annotation,
-annotators,eos4tcc,BayeshERG: hERG channel blockade,Annotation,
-annotators,eos4xb1,Antihypertension prediction,Annotation,
-annotators,eos4zfy,MAIP: antimalarial activity prediction,Annotation,
-annotators,eos526j,Retrosynthesis planning,Annotation,
-annotators,eos531m,Human Liver Microsome Half-Life (PredHLM),Annotation,
-annotators,eos5505,Rat liver microsomal stability,Annotation,
-annotators,eos5bsw,Small molecule retention by Gram-negative bacteria based on a large-scale LC/MS screen,Annotation,
-annotators,eos5cl7,Growth Inhibitors of Neisseria gonorrhoeae,Annotation,
-annotators,eos5eya,Antimicrobial activity prediction against Escherichia coli from public ChEMBL and PubChem data,Annotation,
-annotators,eos5gge,Early prediction of Drug-Induced Liver Injury,Annotation,
-annotators,eos5jv3,MycoPermeNet mycobacterial membrane permeation,Annotation,
-annotators,eos5jz9,CYP2C9 metabolism,Annotation,
-annotators,eos5nqn,GNEProp Escherichia coli antibiotic activity,Annotation,
-annotators,eos5pt8,Drug-likeness scoring based on unsupervised learning,Annotation,
-annotators,eos5q52,Antimicrobial activity prediction against Streptococcus pneumoniae from public ChEMBL data,Annotation,
-annotators,eos5qya,Antimicrobial activity prediction against Neisseria gonorrhoeae from public ChEMBL data,Annotation,
-annotators,eos5smc,Predicts activity of compounds accross the Tox21 panel,Annotation,
-annotators,eos5xng,Burkholderia cenocepacia inhibition,Annotation,
-annotators,eos60mw,CidalsDB anti-Leishmania and anti-SARS-CoV/SARS-CoV-2 activity model,Annotation,
-annotators,eos65rt,Membrane permeability of fluorescent probes,Annotation,
-annotators,eos69jj,N.gonorrhoeae antimicrobial activity,Annotation,
-annotators,eos69p9,Toxicity prediction across the Tox21 panel with semi-supervised learning,Annotation,
-annotators,eos6ao8,Coloring molecules for plasma protein binding prediction,Annotation,
-annotators,eos6fza,Toxicity at clinical trial stage,Annotation,
-annotators,eos6hy3,ImageMol HIV growth inhibition,Annotation,
-annotators,eos6m2k,MolE antimicrobial potential,Annotation,
-annotators,eos6o0z,Atomization energy of small molecules,Annotation,
-annotators,eos6ojg,AntibioticDB similarity matches matches,Annotation,
-annotators,eos6oli,Aqueous solubility prediction,Annotation,
-annotators,eos6tpo,Neuro-Symbolic AI for Automated Chemical Classification in the ChEBI Ontology,Annotation,
-annotators,eos6wb7,Antimicrobial activity prediction against Klebsiella pneumoniae from public ChEMBL data,Annotation,
-annotators,eos74bo,Aqueous Kinetic Solubility,Annotation,
-annotators,eos74km,Antimicrobial class specificity prediction,Annotation,
-annotators,eos77w8,Adverse Drug Reactions,Annotation,
-annotators,eos7a45,Small molecule price prediction,Annotation,
-annotators,eos7dg4,NTD chemistry rules,Annotation,
-annotators,eos7eos,SynFrag Synthetic Accessibility,Annotation,
-annotators,eos7iak,Antimicrobial activity prediction against Campylobacter spp. from public ChEMBL data,Annotation,
-annotators,eos7ike,Entry-way rules (eNTRy) for gram-negative bacteria,Annotation,
-annotators,eos7kpb,H3D virtual screening cascade light,Annotation,
-annotators,eos7l5m,Efflux susceptibility in gram-negative bacteria,Annotation,
-annotators,eos7m30,ADMET properties prediction,Annotation,
-annotators,eos7nno,CYP2D6 metabolism,Annotation,
-annotators,eos7pw8,Bayesian prediction of synthetic accessibility,Annotation,
-annotators,eos7s53,MtbAIM Antitubercular Activity,Annotation,
-annotators,eos7ye0,ChemFH chemical frequent hitter detection,Annotation,
-annotators,eos7yti,Antimalarial activity from OSM,Annotation,
-annotators,eos80ch,Antimalarial activity for sexual stage and asexual blood stage (ABS),Annotation,
-annotators,eos81ew,Parallel Artificial Membrane Permeability Assay 5,Annotation,
-annotators,eos81zy,Antimicrobial activity prediction against Enterococcus faecium from public ChEMBL data,Annotation,
-annotators,eos8451,Water solubility,Annotation,
-annotators,eos85a3,Octanol/water distribution coefficient,Annotation,
-annotators,eos8a5g,MolBloom: molecule purchasability in ZINC20,Annotation,
-annotators,eos8bpb,MechGate E. coli Permeation,Annotation,
-annotators,eos8c0o,ImageMol human beta-secretase-1 (BACE-1) inhibition,Annotation,
-annotators,eos8d8a,Membrane permeability in Mycobacterium tuberculosis,Annotation,
-annotators,eos8fth,SARS-CoV-2 antiviral prediction: REDIAL-2020,Annotation,
-annotators,eos8g50,FASTSOLV solubility prediction,Annotation,
-annotators,eos8ioa,Natural product score,Annotation,
-annotators,eos8jx6,Antimicrobial activity prediction against Candida albicans from public ChEMBL and PubChem data,Annotation,
-annotators,eos8lcw,Antimicrobial activity prediction against Staphylococcus aureus from public ChEMBL and PubChem data,Annotation,
-annotators,eos8lok,Inhibition of Hepatits B virus,Annotation,
-annotators,eos8v1a,Antimicrobial activity prediction against Schistosoma mansoni from public ChEMBL data,Annotation,
-annotators,eos92sw,Toxicity and synthetic accessibility prediction,Annotation,
-annotators,eos93h2,ImageMol GPCR ligand binding affinity,Annotation,
-annotators,eos96f4,Digitization of molecular complexity,Annotation,
-annotators,eos96ia,Coloring molecules for interaction with CYP3A4,Annotation,
-annotators,eos9bll,Macroscopic pKa and Protonation States,Annotation,
-annotators,eos9bpi,Antimicrobial activity prediction against Enterobacter spp. from public ChEMBL data,Annotation,
-annotators,eos9cvt,Permeability and Efflux Prediction (GNN-MTL),Annotation,
-annotators,eos9ei3,Synthetic accessibility score,Annotation,
-annotators,eos9eyo,Antimicrobial activity prediction against Helicobacter pylori from public ChEMBL data,Annotation,
-annotators,eos9f6t,SARS-CoV inhibition,Annotation,
-annotators,eos9f7c,Permeation of compounds across the outer membrane of P. aeruginosa,Annotation,
-annotators,eos9ivc,Antituberculosis activity prediction,Annotation,
-annotators,eos9n1s,Hemozoin inhibitor prediction using simple physicochemical parameters,Annotation,
-annotators,eos9p4a,DeepDL drug-likeness scoring,Annotation,
-annotators,eos9tyg,Parallel Artificial Membrane Permeability Assay (PAMPA) 7,Annotation,
-annotators,eos9x3z,Gram-negative activity as a permeability proxy,Annotation,
-annotators,eos9ym3,MRlogP: neural network-based logP prediction for druglike small molecules,Annotation,
-annotators,eos9yui,Natural product likeness score,Annotation,
-annotators,eos9yy1,Human Liver Cytosolic Stability,Annotation,
+# chemsampler catalog, built 2026-12-22, ersilia 0.1.62
+role,identifier,title,task,subtask,version,size
+samplers,eos1bgt,COCONUT Library Similarity,Sampling,Similarity search,v1,1223118848
+samplers,eos1d7r,Small World Zinc search,Sampling,Similarity search,v1,156442624
+samplers,eos1noy,ChEMBL Molecular Sampler,Sampling,Similarity search,v1,123441152
+samplers,eos2401,SAFE-GPT ring-seeded growth,Sampling,Generation,v1,975118336
+samplers,eos2a9n,Similarity search in ChEMBL,Sampling,Similarity search,v1,85192704
+samplers,eos2hzy,PubChem Molecular Sampler,Sampling,Similarity search,v1,126144512
+samplers,eos3e6s,ChEMBL decoy sampler,Sampling,Similarity search,v1,460435456
+samplers,eos3kcw,Small World Wuxi search,Sampling,Similarity search,v1,156438528
+samplers,eos3pu0,Enamine Liquid Stock Similarity,Sampling,Similarity search,v1,2798817280
+samplers,eos4b8j,GDBChEMBL similarity search,Sampling,Similarity search,v1,85958656
+samplers,eos4q1a,CReM mutate-based structure generation,Sampling,Generation,v1,271327232
+samplers,eos4qda,FasmiFra molecule generator,Sampling,Generation,v1,201019392
+samplers,eos55vx,CoCoGraph Formula-Preserving Generation,Sampling,Generation,v1,649752576
+samplers,eos57bx,REINVENT 4 Mol2MolScaffold,Sampling,Generation,v1,951345152
+samplers,eos5j3l,Ensemble-Conditioned Molecular Design,Sampling,Generation,v1,1577840640
+samplers,eos633t,Scaffold-based generation with MoLeR,Sampling,Generation,v1,799313920
+samplers,eos694w,REINVENT 4 Mol2MolMediumSimilarity,Sampling,Generation,v1,877051904
+samplers,eos69e6,Pharmacophore-guided molecular generation,Sampling,Generation,v1,986025984
+samplers,eos6a1h,CoCoGraph Small-Fragment Inpainting,Sampling,Generation,v1,462417920
+samplers,eos6ost,REINVENT 4 LibInvent,Sampling,Generation,v1,890793984
+samplers,eos6ru3,WHALES similarity search on 600k molecules from Q-Mug,Sampling,Similarity search,v1,473686016
+samplers,eos80al,Enamine Hit Locator Similarity,Sampling,Similarity search,v1,984383488
+samplers,eos80sj,ANNalog Scaffold Hopping,Sampling,Generation,v1,374829056
+samplers,eos84nf,GenMol Superstructure Generation,Sampling,Generation,v1,1853775872
+samplers,eos8698,Enamine REAL Sample Similarity,Sampling,Similarity search,v1,9836695552
+samplers,eos8fma,STONED analogue generation by SELFIES mutation,Sampling,Generation,v1,244682752
+samplers,eos8nyg,Ersilia Reference Library Similarity,Sampling,Similarity search,v1,1793142784
+samplers,eos8vud,SQUID 3D shape generation,Sampling,Generation,v1,780681216
+samplers,eos8zvb,PyMolGen Drug-Like Molecule Generation,Sampling,Generation,v1,374083584
+samplers,eos92m1,TransPharmer Pharmacophore-Informed Molecule Generation,Sampling,Generation,v1,342458368
+samplers,eos935d,MetaTrans: human drug metabolites,Sampling,Generation,v1,1588867072
+samplers,eos9b1c,Molport Library Similarity,Sampling,Similarity search,v1,5258162176
+samplers,eos9c7k,"Similarity search in ChEMBL, DrugBank and UNPD",Sampling,Similarity search,v1,86159360
+samplers,eos9p57,CReM Growth-Based Structure Generation,Sampling,Generation,v1,271343616
+samplers,eos9taz,MoLeR scaffold completion with fragment seeds,Sampling,Generation,v1,797155328
+samplers,eos9ueu,Small World Enamine REAL search,Sampling,Similarity search,v1,156442624
+annotators,eos11sm,Resemblance to a curated list of known antibiotics,Annotation,,v1,225984512
+annotators,eos12x7,Spacial Score topological indicator of molecular complexity,Annotation,,v1,130916352
+annotators,eos157v,Hydration free energy of small molecules in water,Annotation,,v1,2281861120
+annotators,eos18ie,Antibiotic activity prediction against Staphylococcus aureus,Annotation,,v1,4011253760
+annotators,eos19mt,Antibiotic classes prediction,Annotation,,v1,814665728
+annotators,eos1af5,Coloring molecules for Caco-2 cell permeability,Annotation,,v1,1025609728
+annotators,eos1amr,Blood-brain barrier penetration,Annotation,,v1,2375331840
+annotators,eos1lb5,Mycobacterium cell wall penetration,Annotation,,v4,3638358016
+annotators,eos1n4b,Identifying HDAC3 inhibitors,Annotation,,v1,390647808
+annotators,eos1pu1,Cardiotoxicity Classifier,Annotation,,v1,227590144
+annotators,eos1soi,Antimicrobial activity against non-growing bacteria,Annotation,,v1,3349622784
+annotators,eos1vms,Multi-target prediction based on ChEMBL data,Annotation,,v1,161669120
+annotators,eos21dr,Antimicrobial activity prediction against Acinetobacter baumannii from public ChEMBL data,Annotation,,v1,4038533120
+annotators,eos21q7,InterDILI: drug-induced injury prediction,Annotation,,v1,3354472448
+annotators,eos22io,Human Plasma Protein Binding (PPB) of Compounds,Annotation,,v1,546512896
+annotators,eos238c,MeSH therapeutic use based on chemical structure,Annotation,,v1,3395477504
+annotators,eos24jm,QcrB Inhibition (M. tuberculosis),Annotation,,v1,178249728
+annotators,eos2b6f,Microstate pKa values,Annotation,,v1,3105251328
+annotators,eos2egp,Chelator fragment identification,Annotation,,v1,132947968
+annotators,eos2fy6,S2DV HepG2 toxicity,Annotation,,v1,376557568
+annotators,eos2hbd,Passive permeability based on simulations,Annotation,,v1,3327270912
+annotators,eos2l0q,Anti-schistosomiasis activity,Annotation,,v1,3354112000
+annotators,eos2lqb,Human oral bioavailability prediction,Annotation,,v1,193761280
+annotators,eos2mhp,BACE-1 inhibition,Annotation,,v1,2365231104
+annotators,eos2r5a,Retrosynthetic accessibility score,Annotation,,v1,447840256
+annotators,eos2srx,Route-Based Synthesizability Score,Annotation,,v1,604762112
+annotators,eos2ta5,Ligand-based prediction of hERG blockade,Annotation,,v1,739049472
+annotators,eos2xeq,Antibiotic downselection criteria based on similarity to known antibiotics,Annotation,,v1,148643840
+annotators,eos2zmb,Inhibition of HDAC1,Annotation,,v1,3360911360
+annotators,eos30f3,Prediction of hERG channel blockers with directed message passing neural networks,Annotation,,v1,2947166208
+annotators,eos30gr,Classification of hERG blockers and nonblockers,Annotation,,v1,3278508032
+annotators,eos31ve,Human Liver Microsomal Stability,Annotation,,v1,1096929280
+annotators,eos3804,Inhibition of Acinetobacter baumannii growth,Annotation,,v1,2028462080
+annotators,eos39dp,Pharmacokinetics Profiler (PhaKinPro),Annotation,,v1,782983168
+annotators,eos3b5e,Molecular weight,Annotation,,v1,122716160
+annotators,eos3dys,CoADD antimicrobial prediction,Annotation,,v1,1560117248
+annotators,eos3ev6,CYP3A4 metabolism,Annotation,,v1,1429262336
+annotators,eos3f8h,Antimicrobial activity prediction from EU OpenScreen data,Annotation,,v1,1535655936
+annotators,eos3le9,HepG2 Toxicity (MMV Data),Annotation,,v1,3349483520
+annotators,eos3lyd,Efflux pump avoidance in gram-negative bacteria,Annotation,,v3,3352436736
+annotators,eos3mk2,BBBP model tested on marine-derived kinase inhibitors,Annotation,,v1,204316672
+annotators,eos3ujl,Mtb cell wall permeability,Annotation,,v1,269787136
+annotators,eos3wzy,Predict micro-pKa of organic molecules,Annotation,,v1,2780336128
+annotators,eos3xhm,HADES Oral Drug-Likeness,Annotation,,v1,1077374976
+annotators,eos3xip,Electronic spectra and excited state energy,Annotation,,v1,2386153472
+annotators,eos42ez,Human cytotoxicity endpoints,Annotation,,v2,5650227200
+annotators,eos43at,Coloring molecules for hERG blockade,Annotation,,v1,1043320832
+annotators,eos43d6,Antimicrobial activity prediction against Mycobacterium tuberculosis from public ChEMBL and PubChem data,Annotation,,v1,4444643328
+annotators,eos46ev,Mycobacterium tuberculosis inhibitor prediction,Annotation,,v1,644833280
+annotators,eos481p,ToxCast toxicity panel,Annotation,,v1,2515234816
+annotators,eos48ue,Surrogate ADME Multi-Task Predictor,Annotation,,v1,1329090560
+annotators,eos4an7,Antimicrobial activity prediction against Plasmodium falciparum from public ChEMBL and PubChem data,Annotation,,v1,4593561600
+annotators,eos4cxk,SARS-CoV-2 Anti viral screening,Annotation,,v1,880918528
+annotators,eos4e40,Broad spectrum antibiotic activity,Annotation,,v1,827252736
+annotators,eos4f95,Inhibition of Eumycetoma from MycetOS,Annotation,,v1,3356667904
+annotators,eos4n4d,Weighted Gram-Negative Accumulation Prediction,Annotation,,v1,1807368192
+annotators,eos4r1g,Penetration in gram-negative bacteria,Annotation,,v1,3187023872
+annotators,eos4rta,Antimalarial activity (MMV Data),Annotation,,v1,3359903744
+annotators,eos4tcc,BayeshERG: hERG channel blockade,Annotation,,v1,1975115776
+annotators,eos4xb1,Antihypertension prediction,Annotation,,v1,3370930176
+annotators,eos4zfy,MAIP: antimalarial activity prediction,Annotation,,v1,118710272
+annotators,eos526j,Retrosynthesis planning,Annotation,,v1,657575936
+annotators,eos531m,Human Liver Microsome Half-Life (PredHLM),Annotation,,v1,794464256
+annotators,eos5505,Rat liver microsomal stability,Annotation,,v1,1094725632
+annotators,eos5bsw,Small molecule retention by Gram-negative bacteria based on a large-scale LC/MS screen,Annotation,,v3,3353620480
+annotators,eos5cl7,Growth Inhibitors of Neisseria gonorrhoeae,Annotation,,v5,3353202688
+annotators,eos5eya,Antimicrobial activity prediction against Escherichia coli from public ChEMBL and PubChem data,Annotation,,v1,4089548800
+annotators,eos5gge,Early prediction of Drug-Induced Liver Injury,Annotation,,v1,649408512
+annotators,eos5jv3,MycoPermeNet mycobacterial membrane permeation,Annotation,,v2,454979584
+annotators,eos5jz9,CYP2C9 metabolism,Annotation,,v1,1368580096
+annotators,eos5nqn,GNEProp Escherichia coli antibiotic activity,Annotation,,v1,3124068352
+annotators,eos5pt8,Drug-likeness scoring based on unsupervised learning,Annotation,,v1,4317937664
+annotators,eos5q52,Antimicrobial activity prediction against Streptococcus pneumoniae from public ChEMBL data,Annotation,,v1,4035215360
+annotators,eos5qya,Antimicrobial activity prediction against Neisseria gonorrhoeae from public ChEMBL data,Annotation,,v1,3855441920
+annotators,eos5smc,Predicts activity of compounds accross the Tox21 panel,Annotation,,v1,2299019264
+annotators,eos5xng,Burkholderia cenocepacia inhibition,Annotation,,v1,3333992448
+annotators,eos60mw,CidalsDB anti-Leishmania and anti-SARS-CoV/SARS-CoV-2 activity model,Annotation,,v1,3742879744
+annotators,eos65rt,Membrane permeability of fluorescent probes,Annotation,,v1,767139840
+annotators,eos69jj,N.gonorrhoeae antimicrobial activity,Annotation,,v1,2479312896
+annotators,eos69p9,Toxicity prediction across the Tox21 panel with semi-supervised learning,Annotation,,v1,3348770816
+annotators,eos6ao8,Coloring molecules for plasma protein binding prediction,Annotation,,v1,1025617920
+annotators,eos6fza,Toxicity at clinical trial stage,Annotation,,v1,2308624384
+annotators,eos6hy3,ImageMol HIV growth inhibition,Annotation,,v1,381472768
+annotators,eos6m2k,MolE antimicrobial potential,Annotation,,v1,1699106816
+annotators,eos6o0z,Atomization energy of small molecules,Annotation,,v1,2403864576
+annotators,eos6ojg,AntibioticDB similarity matches matches,Annotation,,v1,246591488
+annotators,eos6oli,Aqueous solubility prediction,Annotation,,v1,4065226752
+annotators,eos6tpo,Neuro-Symbolic AI for Automated Chemical Classification in the ChEBI Ontology,Annotation,,v1,4557172736
+annotators,eos6wb7,Antimicrobial activity prediction against Klebsiella pneumoniae from public ChEMBL data,Annotation,,v1,4035547136
+annotators,eos74bo,Aqueous Kinetic Solubility,Annotation,,v1,1094721536
+annotators,eos74km,Antimicrobial class specificity prediction,Annotation,,v1,318210048
+annotators,eos77w8,Adverse Drug Reactions,Annotation,,v1,2309521408
+annotators,eos7a45,Small molecule price prediction,Annotation,,v1,411217920
+annotators,eos7dg4,NTD chemistry rules,Annotation,,v1,131604480
+annotators,eos7eos,SynFrag Synthetic Accessibility,Annotation,,v1,432549888
+annotators,eos7iak,Antimicrobial activity prediction against Campylobacter spp. from public ChEMBL data,Annotation,,v1,4017496064
+annotators,eos7ike,Entry-way rules (eNTRy) for gram-negative bacteria,Annotation,,v1,285077504
+annotators,eos7kpb,H3D virtual screening cascade light,Annotation,,v1,625557504
+annotators,eos7l5m,Efflux susceptibility in gram-negative bacteria,Annotation,,v3,3367141376
+annotators,eos7m30,ADMET properties prediction,Annotation,,v1,452956160
+annotators,eos7nno,CYP2D6 metabolism,Annotation,,v1,1367334912
+annotators,eos7pw8,Bayesian prediction of synthetic accessibility,Annotation,,v1,563580928
+annotators,eos7s53,MtbAIM Antitubercular Activity,Annotation,,v1,1171083264
+annotators,eos7ye0,ChemFH chemical frequent hitter detection,Annotation,,v1,649883648
+annotators,eos7yti,Antimalarial activity from OSM,Annotation,,v1,3354374144
+annotators,eos80ch,Antimalarial activity for sexual stage and asexual blood stage (ABS),Annotation,,v1,168701952
+annotators,eos81ew,Parallel Artificial Membrane Permeability Assay 5,Annotation,,v1,1094320128
+annotators,eos81zy,Antimicrobial activity prediction against Enterococcus faecium from public ChEMBL data,Annotation,,v1,4042207232
+annotators,eos8451,Water solubility,Annotation,,v1,2419466240
+annotators,eos85a3,Octanol/water distribution coefficient,Annotation,,v1,2308526080
+annotators,eos8a5g,MolBloom: molecule purchasability in ZINC20,Annotation,,v1,207237120
+annotators,eos8bpb,MechGate E. coli Permeation,Annotation,,v1,910856192
+annotators,eos8c0o,ImageMol human beta-secretase-1 (BACE-1) inhibition,Annotation,,v1,381923328
+annotators,eos8d8a,Membrane permeability in Mycobacterium tuberculosis,Annotation,,v3,3367137280
+annotators,eos8fth,SARS-CoV-2 antiviral prediction: REDIAL-2020,Annotation,,v1,494206976
+annotators,eos8g50,FASTSOLV solubility prediction,Annotation,,v1,1324875776
+annotators,eos8iaw,Mtb-MTAP MIC and Target Activity,Annotation,,v1,1977630720
+annotators,eos8ioa,Natural product score,Annotation,,v1,125014016
+annotators,eos8jx6,Antimicrobial activity prediction against Candida albicans from public ChEMBL and PubChem data,Annotation,,v1,4112084992
+annotators,eos8lcw,Antimicrobial activity prediction against Staphylococcus aureus from public ChEMBL and PubChem data,Annotation,,v1,4119592960
+annotators,eos8lok,Inhibition of Hepatits B virus,Annotation,,v1,398303232
+annotators,eos8v1a,Antimicrobial activity prediction against Schistosoma mansoni from public ChEMBL data,Annotation,,v1,4027813888
+annotators,eos92sw,Toxicity and synthetic accessibility prediction,Annotation,,v1,318046208
+annotators,eos93h2,ImageMol GPCR ligand binding affinity,Annotation,,v1,746975232
+annotators,eos96f4,Digitization of molecular complexity,Annotation,,v1,423104512
+annotators,eos96ia,Coloring molecules for interaction with CYP3A4,Annotation,,v1,1025622016
+annotators,eos9bll,Macroscopic pKa and Protonation States,Annotation,,v1,929153024
+annotators,eos9bpi,Antimicrobial activity prediction against Enterobacter spp. from public ChEMBL data,Annotation,,v1,4026855424
+annotators,eos9cvt,Permeability and Efflux Prediction (GNN-MTL),Annotation,,v1,4429352960
+annotators,eos9ei3,Synthetic accessibility score,Annotation,,v1,129544192
+annotators,eos9eyo,Antimicrobial activity prediction against Helicobacter pylori from public ChEMBL data,Annotation,,v1,3858829312
+annotators,eos9f6t,SARS-CoV inhibition,Annotation,,v1,3110940672
+annotators,eos9f7c,Permeation of compounds across the outer membrane of P. aeruginosa,Annotation,,v3,3188252672
+annotators,eos9ivc,Antituberculosis activity prediction,Annotation,,v3,3350179840
+annotators,eos9n1s,Hemozoin inhibitor prediction using simple physicochemical parameters,Annotation,,v1,130564096
+annotators,eos9p4a,DeepDL drug-likeness scoring,Annotation,,v1,438042624
+annotators,eos9tyg,Parallel Artificial Membrane Permeability Assay (PAMPA) 7,Annotation,,v1,1095610368
+annotators,eos9x3z,Gram-negative activity as a permeability proxy,Annotation,,v1,3403710464
+annotators,eos9ym3,MRlogP: neural network-based logP prediction for druglike small molecules,Annotation,,v1,1029849088
+annotators,eos9yui,Natural product likeness score,Annotation,,v1,411840512
+annotators,eos9yy1,Human Liver Cytosolic Stability,Annotation,,v1,1094074368

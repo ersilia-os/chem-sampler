@@ -1,5 +1,6 @@
 import time
 
+from .. import execution
 from ..utils.logging import logger
 from . import _rdkit_scores
 
@@ -17,7 +18,7 @@ class _RDKitAnnotator:
     name: str
 
     def args(self) -> list[str]:
-        """What `_rdkit_scores` needs besides the molecules (the seed, for one)."""
+        """What `_rdkit_scores` needs besides the molecules (the seeds, for one)."""
         return []
 
     def score(self, smiles_list: list[str]) -> dict[str, float]:
@@ -44,7 +45,8 @@ class _RDKitAnnotator:
         }
         elapsed = time.monotonic() - start
         logger.info(
-            f"{self.name}: scored {len(smiles_list)} molecules ({elapsed:.1f}s)"
+            f"{execution.call_name(self.name)}: scored {len(smiles_list)} molecules "
+            f"({elapsed:.1f}s)"
         )
         return scores
 
@@ -76,35 +78,46 @@ class QEDAnnotator(_RDKitAnnotator):
 
 class TanimotoAnnotator(_RDKitAnnotator):
     """
-    Similarity to the run's seed: Morgan-fingerprint Tanimoto, on a 0-1 scale.
+    Similarity to the seeds: each molecule's highest Morgan-fingerprint Tanimoto
+    to any of them, on a 0-1 scale.
 
-    Built without a seed; `hill_climb` binds the run's seed with `against`.
+    Built without seeds; `search` binds all the seeds so far, the inputs and the
+    later ones, in each round with `against`.
 
     Parameters
     ----------
-    seed_smiles : str, optional
-        The molecule candidates are compared with.
+    seeds : dict[str, str], optional
+        The SMILES molecules are compared with, by seed id (`s0`).
     """
 
     name = "tanimoto"
 
-    def __init__(self, seed_smiles: str | None = None) -> None:
-        self.seed_smiles = seed_smiles
+    def __init__(self, seeds: dict[str, str] | None = None) -> None:
+        self.seeds = dict(seeds or {})
 
-    def against(self, seed_smiles: str) -> "TanimotoAnnotator":
-        """A copy that compares candidates with `seed_smiles`."""
-        return TanimotoAnnotator(seed_smiles)
+    def against(self, seeds: dict[str, str]) -> "TanimotoAnnotator":
+        """A copy that compares molecules with `seeds`."""
+        return TanimotoAnnotator(seeds)
 
     def args(self) -> list[str]:
-        if self.seed_smiles is None:
+        if not self.seeds:
             raise ValueError(NEEDS_SEED)
-        return [self.seed_smiles]
+        return list(self.seeds.values())
+
+    def nearest(self, smiles_list: list[str]) -> dict[str, str]:
+        """
+        The id of the seed each molecule is most similar to, the one its score is
+        about (the first of equals); SMILES RDKit cannot parse are left out.
+        """
+        ids = list(self.seeds)
+        found = _rdkit_scores.nearest(self.args(), smiles_list)
+        return {s: ids[n[1]] for s, n in zip(smiles_list, found) if n is not None}
 
 
 #: Why a Tanimoto annotator cannot be scored without a seed.
 NEEDS_SEED = (
-    "tanimoto compares candidates with the seed: give one "
-    "(input/smiles.csv or --seed-smiles)"
+    "tanimoto compares molecules with the seeds: give at least one "
+    "(input/seeds.csv or --seed-smiles)"
 )
 
 #: In-house annotators computed with RDKit, by the `model` name used in the

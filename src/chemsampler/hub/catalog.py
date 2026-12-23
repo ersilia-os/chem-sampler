@@ -6,6 +6,7 @@ else queries the Hub.
 """
 
 import csv
+import dataclasses
 import datetime
 import importlib.metadata
 import json
@@ -16,26 +17,26 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..utils.logging import logger
+from . import sif
 from .client import SIMILARITY_MODEL_IDS, not_allowed_similarity_message
 
 #: The catalog file, in the repository and shipped with the package.
 CATALOG_PATH = Path(__file__).with_name("catalog.csv")
 
-ROLES = ("generators", "similarity", "annotators")
-_COLUMNS = ["role", "identifier", "title", "task", "subtask"]
+ROLES = ("samplers", "annotators")
+_COLUMNS = ["role", "identifier", "title", "task", "subtask", "version", "size"]
 _HEADER = re.compile(
     r"^# chemsampler catalog, built (\d{4}-\d{2}-\d{2}), ersilia (\S+)$"
 )
-_AS = {
-    "generators": "a generator",
-    "similarity": "a similarity model",
-    "annotators": "an annotator",
-}
-_SUBTASK_ROLE = {"Generation": "generators", "Similarity search": "similarity"}
+_AS = {"samplers": "a sampler", "annotators": "an annotator"}
+_SIMILARITY = "Similarity search"
+#: The Sampling models that are samplers: generative and similarity-search ones.
+_SAMPLER_SUBTASKS = ("Generation", _SIMILARITY)
 
 _TIMEOUT_SECONDS = 60
 
@@ -53,7 +54,27 @@ class CatalogEntry:
     identifier: str
     title: str
     task: str
+    #: What kind of sampler it is: "Generation" or "Similarity search".
     subtask: str
+    #: The newest major version with an image to run (`v1`); empty if there is none.
+    version: str = ""
+    #: That image's size in bytes.
+    size: int = 0
+
+    @property
+    def usable(self) -> bool:
+        """Whether chemsampler can run it: supported, and with an image."""
+        return self.supported and bool(self.version)
+
+    def matches(self, words: Sequence[str]) -> bool:
+        """Whether every word is in its id, title or kind (any case)."""
+        text = f"{self.identifier} {self.title} {self.subtask}".lower()
+        return all(word.lower() in text for word in words)
+
+    @property
+    def supported(self) -> bool:
+        """False for a similarity model chemsampler cannot run (see `hub.client`)."""
+        return self.subtask != _SIMILARITY or self.identifier in SIMILARITY_MODEL_IDS
 
 
 @dataclass(frozen=True)
@@ -128,6 +149,10 @@ def read_catalog(path=None) -> Catalog:
     for number, row in enumerate(reader, start=1):
         if row["role"] not in ROLES or not row["identifier"]:
             raise ValueError(f"{path} row {number} is not valid; {rebuild}")
+        try:
+            row["size"] = int(row["size"])
+        except ValueError:
+            raise ValueError(f"{path} row {number} is not valid; {rebuild}") from None
         entries.append(CatalogEntry(**row))
     return Catalog(header[1], header[2], tuple(entries))
 
@@ -156,7 +181,7 @@ def write_catalog(entries: Sequence[CatalogEntry], path=None) -> None:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(_COLUMNS)
         for e in ordered:
-            writer.writerow([e.role, e.identifier, e.title, e.task, e.subtask])
+            writer.writerow([getattr(e, column) for column in _COLUMNS])
     os.replace(temporary, path)
 
 
@@ -250,11 +275,12 @@ def _card(model_id: str) -> dict | None:
 
 def build_catalog() -> list[CatalogEntry]:
     """
-    Build the catalog from the Hub, which takes about 20 s.
+    Build the catalog from the Hub, which takes about 30 s.
 
     Two list calls give the Sampling and Annotation models, and one card per
-    Sampling model gives the Subtask that separates generators from similarity
-    search. Sampling models with any other Subtask are left out: no role uses them.
+    Sampling model gives its Subtask: Generation or Similarity search. Sampling
+    models with any other Subtask are left out: they are not samplers here. The
+    images' bucket is then asked for each model's newest version.
 
     Raises
     ------
@@ -270,18 +296,29 @@ def build_catalog() -> list[CatalogEntry]:
             raise _unreachable(
                 f"the Hub lists {row['Identifier']} but has no card for it"
             )
-        role = _SUBTASK_ROLE.get(card.get("Subtask"))
-        if role is not None:
+        if card.get("Subtask") in _SAMPLER_SUBTASKS:
             entries.append(
                 CatalogEntry(
-                    role, row["Identifier"], row["Title"], row["Task"], card["Subtask"]
+                    "samplers",
+                    row["Identifier"],
+                    row["Title"],
+                    row["Task"],
+                    card["Subtask"],
                 )
             )
     for row in _list_models("annotation"):
         entries.append(
             CatalogEntry("annotators", row["Identifier"], row["Title"], row["Task"], "")
         )
-    return entries
+    logger.info(f"Looking for the images of {len(entries)} models")
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        images = pool.map(lambda e: sif.latest_image(e.identifier), entries)
+        return [
+            entry
+            if image is None
+            else dataclasses.replace(entry, version=image[0], size=image[1])
+            for entry, image in zip(entries, images)
+        ]
 
 
 def update_catalog(path=None) -> CatalogUpdate:
@@ -304,7 +341,7 @@ def update_catalog(path=None) -> CatalogUpdate:
         previous = None
     entries = build_catalog()
     diff = diff_catalogs(previous, entries)
-    if previous is not None and diff.empty:
+    if previous is not None and set(previous.entries) == set(entries):
         return CatalogUpdate(previous, previous, diff, written=False)
     write_catalog(entries, path)
     return CatalogUpdate(read_catalog(path), previous, diff, written=True)
@@ -315,25 +352,22 @@ def update_catalog(path=None) -> CatalogUpdate:
 
 def validate_models(
     *,
-    generators: Sequence[str] = (),
-    similarity: Sequence[str] = (),
+    samplers: Sequence[str] = (),
     annotators: Sequence[str] = (),
     catalog: Catalog | None = None,
 ) -> None:
     """
     Check that every model carries the label its role needs, per the catalog file.
 
-    Generators must be labelled Sampling / Generation, similarity models
-    Sampling / Similarity search (and be one chemsampler supports), annotators
-    the Annotation task. The catalog holds only models the Hub lists, which are
-    the Ready ones.
+    Samplers must be labelled Sampling / Generation or Sampling / Similarity
+    search (and, for the latter, be one chemsampler supports), annotators the
+    Annotation task. The catalog holds only models the Hub lists, which are the
+    Ready ones.
 
     Parameters
     ----------
-    generators : Sequence[str]
-        Hub ids to be used as generators.
-    similarity : Sequence[str]
-        Hub ids to be used as similarity-search models.
+    samplers : Sequence[str]
+        Hub ids to be used as samplers.
     annotators : Sequence[str]
         Hub ids of annotators. In-house (rdkit) annotators are not Hub models
         and must not be passed.
@@ -346,10 +380,10 @@ def validate_models(
         If the catalog file is missing or invalid, or any model is not in it or
         has the wrong label. Every problem found is reported in the same error.
     """
-    if not (generators or similarity or annotators):
+    if not (samplers or annotators):
         return
     catalog = catalog or read_catalog()
-    logger.info(f"Checking models against the catalog built on {catalog.built}")
+    logger.detail(f"Checking models against the catalog built on {catalog.built}")
     known = catalog.by_id()
 
     def problem(model_id: str, role: str) -> str | None:
@@ -360,12 +394,11 @@ def validate_models(
                 "it is misspelled, not Ready, or newer than the catalog. Run "
                 "`chemsampler catalog --update` to refresh the catalog from the Hub."
             )
-        supported = entry.role != "similarity" or model_id in SIMILARITY_MODEL_IDS
         if entry.role == role:
-            return None if supported else not_allowed_similarity_message(model_id)
+            return None if entry.supported else not_allowed_similarity_message(model_id)
         label = f"{entry.task} / {entry.subtask}" if entry.subtask else entry.task
         message = f"{model_id} ({role}): is labelled {label}, so it cannot be used as {_AS[role]}"
-        if supported:
+        if entry.supported:
             return f"{message}; put it in {entry.role}."
         return (
             f"{message}, and it is not meant to be used in chemsampler as a "
@@ -376,8 +409,7 @@ def validate_models(
     problems = [
         found
         for role, ids in (
-            ("generators", generators),
-            ("similarity", similarity),
+            ("samplers", samplers),
             ("annotators", annotators),
         )
         for model_id in ids
@@ -387,13 +419,9 @@ def validate_models(
         raise ValueError("these models cannot be used:\n  - " + "\n  - ".join(problems))
 
 
-def sort_by_role(
-    model_ids: Sequence[str],
-    *,
-    catalog: Catalog | None = None,
-) -> dict[str, list[str]]:
+def check_known(model_ids: Sequence[str], *, catalog: Catalog | None = None) -> None:
     """
-    Sort model ids by the role the catalog gives each one: one set for a run.
+    Check that chemsampler can use these models, as a sampler or an annotator.
 
     Parameters
     ----------
@@ -402,38 +430,23 @@ def sort_by_role(
     catalog : Catalog, optional
         Defaults to the catalog file shipped with the package.
 
-    Returns
-    -------
-    dict[str, list[str]]
-        Ids by role (`generators`, `similarity`, `annotators`), in the order
-        given. The annotators may be none: `annotators.csv` names them, and the
-        RDKit ones need nothing fetched.
-
     Raises
     ------
     ValueError
-        Listing every problem: an id not in the catalog, a similarity model
-        chemsampler does not support, or no generator nor similarity model.
+        Listing every id that is not in the catalog, or is a similarity model
+        chemsampler does not support.
     """
     catalog = catalog or read_catalog()
     known = catalog.by_id()
-    roles = {role: [] for role in ROLES}
     problems = []
     for model_id in model_ids:
         if model_id not in known:
             problems.append(
-                f"{model_id} is not a generator, similarity or annotation model in "
+                f"{model_id} is not a sampler or an annotator in "
                 f"the catalog built on {catalog.built} (`chemsampler catalog "
                 "--update` refreshes it)"
             )
-        elif known[model_id].role == "similarity" and (
-            model_id not in SIMILARITY_MODEL_IDS
-        ):
+        elif not known[model_id].supported:
             problems.append(not_allowed_similarity_message(model_id))
-        else:
-            roles[known[model_id].role].append(model_id)
-    if not (roles["generators"] or roles["similarity"]):
-        problems.append("no generator nor similarity model: name at least one")
     if problems:
         raise ValueError("cannot fetch these models:\n  - " + "\n  - ".join(problems))
-    return roles
